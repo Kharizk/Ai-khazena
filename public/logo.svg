@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <linearGradient id="blueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00A8FF" />
+      <stop offset="45%" stop-color="#0066FF" />
+      <stop offset="100%" stop-color="#0044CC" />
+    </linearGradient>
+    <linearGradient id="navyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1628" />
+      <stop offset="100%" stop-color="#040A14" />
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00D2FF" />
+      <stop offset="100%" stop-color="#0066FF" />
+    </linearGradient>
+  </defs>
+
+  <!-- Clean crisp background with minimal margin padding -->
+  <rect width="512" height="512" rx="40" fill="#FFFFFF" />
+
+  <!-- Speed Motion Elements (Left Side) -->
+  <g>
+    <!-- Dot top left -->
+    <circle cx="112" cy="238" r="11" fill="url(#cyanGrad)" />
+    <!-- Short pill top -->
+    <rect x="76" y="266" width="68" height="20" rx="10" fill="url(#cyanGrad)" />
+    <!-- Medium pill top-mid -->
+    <rect x="156" y="266" width="36" height="20" rx="10" fill="url(#blueGrad)" />
+    <!-- Bottom long pill -->
+    <rect x="116" y="304" width="96" height="20" rx="10" fill="url(#blueGrad)" />
+  </g>
+
+  <!-- Top Dark Navy Loop & Arch -->
+  <path d="M 148 104 C 148 93 157 84 168 84 H 332 C 400 84 444 128 432 198 C 420 268 356 300 292 300 H 268 L 344 428 H 452 L 362 300 C 434 282 480 220 490 148 C 500 70 432 36 324 36 H 188 C 160 36 148 54 148 80 Z" fill="url(#navyGrad)" transform="translate(-10, 16)" />
+
+  <!-- Main Electric Blue Dynamic 'R' Body & Leg -->
+  <path d="M 166 182 L 254 324 H 202 L 126 196 C 120 186 128 174 140 174 H 160 C 164 174 166 178 166 182 Z" fill="url(#blueGrad)" />
+
+  <!-- Front Slanted Blue Arch & Right Leg -->
+  <path d="M 164 182 H 304 C 348 182 372 204 362 242 C 352 280 316 296 270 296 H 244 L 334 438 C 338 444 346 448 354 448 H 430 C 442 448 448 436 440 426 L 358 300 C 410 286 444 246 450 196 C 458 136 414 116 324 116 H 180 C 164 116 154 128 158 144 Z" fill="url(#blueGrad)" />
+
+  <!-- Inner Slanted White Separator / Negative Space Slash -->
+  <path d="M 178 170 H 306 C 342 170 360 188 352 220 C 344 252 316 266 280 266 H 252 L 178 170 Z" fill="#FFFFFF" />
+
+  <!-- Inner Navy Cutout Solid -->
+  <path d="M 216 198 H 296 C 318 198 330 208 325 226 C 320 244 302 252 280 252 H 262 L 216 198 Z" fill="url(#navyGrad)" />
+</svg>

@@ -156,10 +156,10 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({ onClose, defau
         dateStr: String(date.getDate()).padStart(2, '0'),
         dayName: arabicDays[dayIndex],
         isFriday,
-        morningIn: isFriday ? '' : ': :',
-        morningOut: isFriday ? '' : ': :',
-        eveningIn: isFriday ? '' : ': :',
-        eveningOut: isFriday ? '' : ': :',
+        morningIn: isFriday ? '' : ':',
+        morningOut: isFriday ? '' : ':',
+        eveningIn: isFriday ? '' : ':',
+        eveningOut: isFriday ? '' : ':',
         delay: ''
       });
       date.setDate(date.getDate() + 1);
@@ -202,10 +202,10 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({ onClose, defau
   const handleResetTimes = () => {
     setDays(prev => prev.map(day => ({
       ...day,
-      morningIn: day.isFriday ? '' : ': :',
-      morningOut: day.isFriday ? '' : ': :',
-      eveningIn: day.isFriday ? '' : ': :',
-      eveningOut: day.isFriday ? '' : ': :',
+      morningIn: day.isFriday ? '' : ':',
+      morningOut: day.isFriday ? '' : ':',
+      eveningIn: day.isFriday ? '' : ':',
+      eveningOut: day.isFriday ? '' : ':',
       delay: ''
     })));
   };

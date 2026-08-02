@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'motion/react';
-import { Save, Printer, FilePlus, Plus, Trash2, Calculator, Wallet, ArrowDownRight, ArrowUpRight, AlertCircle, CheckCircle2, CreditCard, Receipt, Layers, Pin, Settings, Undo2, History, Eye, EyeOff, X, LogIn, LogOut, CalendarDays, Download, FileText, Image as ImageIcon, BookOpen, PlusCircle, RotateCcw, Copy, Search, Check, Edit2, BarChart3, TrendingUp, TrendingDown, ChevronUp, ChevronDown, ArrowRight, ChevronLeft, Database, Sparkles, Activity, PieChart as PieChartIcon, LineChart as LineChartIcon } from 'lucide-react';
+import { Save, Printer, FilePlus, Plus, Trash2, Calculator, Wallet, ArrowDownRight, ArrowUpRight, AlertCircle, CheckCircle2, CreditCard, Receipt, Layers, Pin, Settings, Undo2, History, Eye, EyeOff, X, LogIn, LogOut, CalendarDays, Download, FileText, Image as ImageIcon, BookOpen, PlusCircle, RotateCcw, Copy, Search, Check, Edit2, BarChart3, TrendingUp, TrendingDown, ChevronUp, ChevronDown, ArrowRight, ChevronLeft, Database, Sparkles, Activity, PieChart as PieChartIcon, LineChart as LineChartIcon, UserCheck, User as UserIcon, Sun, Moon } from 'lucide-react';
 import { auth, db } from './firebase';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, User, signOut, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDoc, setDoc, collection, addDoc, getDocs, query, orderBy, updateDoc, where } from 'firebase/firestore';
@@ -12,8 +12,18 @@ import CalculatorWidget from './components/Calculator';
 import { AttendanceSheet } from './components/AttendanceSheet';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
+import appLogo from './assets/images/app_logo_1785369448439.jpg';
 
 import { SettingsModalComponent } from './components/SettingsModal';
+import { AttachmentUploader } from './components/AttachmentUploader';
+import { BankDepositsTracker } from './components/BankDepositsTracker';
+import { DiscrepancyAuditView } from './components/DiscrepancyAuditView';
+import { ShiftManagementModal } from './components/ShiftManagementModal';
+import { DashboardCharts } from './components/DashboardCharts';
+import { MultiBranchAnalytics } from './components/MultiBranchAnalytics';
+import { LedgerAccountsManager, LedgerAccount } from './components/LedgerAccountsManager';
+import { AuditLogViewer, AuditLogEntry } from './components/AuditLogViewer';
+import { Clock, ShieldAlert, Building2, Coins } from 'lucide-react';
 
 const safeLocalStorage = {
   getItem: (key: string) => { try { return window.localStorage.getItem(key); } catch(e) { return null; } },
@@ -30,7 +40,20 @@ type FundHistoryEntry = {
   note?: string;
 };
 
-type Transaction = { id: string; name: string; amount: number; isPinned?: boolean; showInSummary?: boolean; history?: FundHistoryEntry[] };
+type Transaction = { 
+  id: string; 
+  name: string; 
+  amount: number; 
+  isPinned?: boolean; 
+  showInSummary?: boolean; 
+  history?: FundHistoryEntry[];
+  attachmentUrl?: string;
+  attachmentName?: string;
+  bankName?: string;
+  status?: 'pending' | 'confirmed';
+  referenceNo?: string;
+  createdAt?: number;
+};
 type ArchivedFund = Transaction & { type: 'toUs' | 'byUs'; dateSettled: string };
 type POSData = { id: string; name: string; sales: number; returns: number; networks: number[]; physicalCash?: number; isPinned?: boolean; invoiceCount?: number };
 
@@ -49,12 +72,15 @@ export type UserProfile = {
 export type Branch = {
   id: string;
   name: string;
+  companyName?: string;
   createdAt: number;
   deleted?: boolean;
 };
 
 type AppState = {
   date: string;
+  openingCash?: number;
+  maxVarianceThreshold?: number;
   previousBalance: number;
   posData: POSData[];
   expenseRefunds: Transaction[];
@@ -85,6 +111,8 @@ type AppState = {
     dateStr: string;
     netSales: number;
   }[];
+  auditLogs?: AuditLogEntry[];
+  ledgerAccounts?: LedgerAccount[];
 };
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -101,6 +129,8 @@ const defaultDenominations = {
 
 const getInitialState = (): AppState => ({
   date: new Date().toLocaleDateString('en-GB'),
+  openingCash: 0,
+  maxVarianceThreshold: 50,
   previousBalance: 0,
   posData: defaultPOS,
   expenseRefunds: [],
@@ -125,7 +155,9 @@ const getInitialState = (): AppState => ({
     posData: [],
   },
   historicalMonths: [],
-  historicalSales: []
+  historicalSales: [],
+  auditLogs: [],
+  ledgerAccounts: []
 });
 
 const round2 = (num: number) => Math.round(num * 100) / 100;
@@ -135,6 +167,7 @@ const sumNetworks = (networks: number[]) => round2(networks.reduce((sum, val) =>
 const getSummary = (s: AppState) => {
   const safePosData = s.posData || [];
   const safeExpenses = s.expenses || [];
+  const openingCash = Number(s.openingCash) || 0;
   
   const totalSales = round2(safePosData.reduce((sum, item) => sum + (Number(item.sales) || 0), 0));
   const totalReturns = round2(safePosData.reduce((sum, item) => sum + (Number(item.returns) || 0), 0));
@@ -154,7 +187,7 @@ const getSummary = (s: AppState) => {
   const totalCashDeposits = sumTransactions(s.cashDeposits);
   const totalCashOut = round2(totalNetworks + totalCustomerTransfers + totalCompanyPayments + totalExpenses + totalCashDeposits);
 
-  const expectedCash = round2((s.previousBalance || 0) + totalCashIn - totalCashOut);
+  const expectedCash = round2(openingCash + (s.previousBalance || 0) + totalCashIn - totalCashOut);
 
   const physicalDenominations = round2(Object.entries(s.cashDenominations || {}).reduce((sum, [denom, count]) => sum + (Number(denom) * (Number(count) || 0)), 0));
   const physicalCustomCash = sumTransactions(s.customCashAmounts);
@@ -168,6 +201,7 @@ const getSummary = (s: AppState) => {
   const totalInvoices = safePosData.reduce((sum, item) => sum + (Number(item.invoiceCount) || 0), 0);
 
   return {
+    openingCash,
     totalSales, totalReturns, netSales, totalExpenseRefunds, totalCashIn,
     totalNetworks, totalCustomerTransfers, totalCompanyPayments,
     separatedExpenses, separatedExpensesTotal, generalExpensesTotal, totalExpenses, totalCashDeposits, totalCashOut,
@@ -187,6 +221,7 @@ type DailySnapshot = {
 const formatNum = (num: number) => num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = false, id, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
+  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
   if (printFormat === 'thermal') {
     return (
       <div id={id} dir="rtl" className={`${isPreviewMode ? 'flex flex-col bg-white dark:bg-slate-900 print:bg-white' : 'hidden print:flex print:flex-col print:bg-white dark:bg-slate-900 print:bg-white'} rtl text-black dark:text-white print:text-black font-sans box-border ${isPreviewMode && 'rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700'}`} style={{ width: '100%', margin: 0, padding: `${thermalMargins.top}px ${thermalMargins.left}px 10px ${thermalMargins.right}px`, fontSize: '20px', lineHeight: '1.6' }}>
@@ -198,8 +233,13 @@ const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = fa
           }
         `}} />}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px', borderBottom: '2px dashed #000', paddingBottom: '10px' }}>
-          <div style={{ flex: 1, textAlign: 'right' }}>
-            <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0', color: '#000' }}>{companyName}</h2>
+          <div style={{ flex: 1, textAlign: 'right', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {printLogo && (
+              <img src={printLogo} alt="Logo" style={{ height: '35px', width: 'auto', objectFit: 'contain' }} referrerPolicy="no-referrer" />
+            )}
+            <div>
+              <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0', color: '#000' }}>{companyName}</h2>
+            </div>
           </div>
           <div style={{ flex: 1.5, textAlign: 'center' }}>
             <h1 style={{ fontSize: '20px', fontWeight: 'bold', margin: '0' }}>تقرير التقفيل اليومي</h1>
@@ -291,8 +331,13 @@ const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = fa
   return (
     <div id={id} dir="rtl" className={isPdfMode ? "rtl p-8 bg-white dark:bg-slate-900 print:bg-white text-black dark:text-white print:text-black font-sans w-[800px]" : "hidden print:block rtl p-8 w-full print:bg-white dark:bg-slate-900 print:bg-white text-black dark:text-white print:text-black font-sans"}>
     <div className="flex justify-between items-start mb-4 pb-3 border-b-2 border-gray-300">
-      <div className="flex-1 text-right">
-        <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+      <div className="flex-1 text-right flex items-center gap-3">
+        {printLogo && (
+          <img src={printLogo} alt="Logo" className="h-12 w-auto object-contain shrink-0" referrerPolicy="no-referrer" />
+        )}
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+        </div>
       </div>
       <div className="flex-1 text-center">
         <h1 className="text-2xl font-black text-slate-900 dark:text-white print:text-black">تقرير التقفيل اليومي</h1>
@@ -377,77 +422,163 @@ const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = fa
 };
 
 const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
+  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
   const net = pos.sales - pos.returns;
   const networksTotal = pos.networks.reduce((a: number, b: any) => a + (typeof b === 'number' ? b : b.amount || 0), 0);
   const diff = (pos.physicalCash !== undefined ? pos.physicalCash : 0) - (net - networksTotal);
   
   if (printFormat === 'thermal') {
     return (
-      <div dir="rtl"  className={`${isPreviewMode ? 'flex flex-col bg-white dark:bg-slate-900 print:bg-white' : 'hidden print:flex print:flex-col print:bg-white dark:bg-slate-900 print:bg-white'} rtl text-black dark:text-white print:text-black font-sans box-border ${isPreviewMode && 'rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700'}`} style={{ width: '100%', margin: 0, padding: `${thermalMargins.top}px ${thermalMargins.left}px 10px ${thermalMargins.right}px`, fontSize: '20px', lineHeight: '1.6' }}>
+      <div dir="rtl" className={`${isPreviewMode ? 'flex flex-col bg-white dark:bg-slate-900 print:bg-white' : 'hidden print:flex print:flex-col print:bg-white dark:bg-slate-900 print:bg-white'} rtl text-black print:text-black font-mono box-border ${isPreviewMode && 'rounded-xl shadow-lg border border-slate-200 dark:border-slate-800 p-6'}`} style={{ width: '100%', maxWidth: isPreviewMode ? '400px' : '79mm', margin: isPreviewMode ? '0 auto' : '0', padding: `${thermalMargins.top + 15}px ${thermalMargins.left + 15}px 25px ${thermalMargins.right + 15}px`, fontSize: '15px', lineHeight: '1.5', fontFamily: 'Courier New, Courier, monospace' }}>
         {!isPreviewMode && <style dangerouslySetInnerHTML={{__html: `
           @media print {
             @page { margin: 0; padding: 0; size: 79mm auto; }
             body { margin: 0; padding: 0; background: white; width: 100%; box-sizing: border-box; }
-            * { box-shadow: none !important; box-sizing: border-box !important; }
+            * { box-shadow: none !important; box-sizing: border-box !important; color: #000 !important; }
           }
         `}} />}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px', borderBottom: '2px dashed #000', paddingBottom: '10px' }}>
-          <div style={{ flex: 1, textAlign: 'right' }}>
-            <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0', color: '#000' }}>{companyName}</h2>
+        
+        {/* Header Block */}
+        <div style={{ textAlign: 'center', marginBottom: '15px' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+            {printLogo && (
+              <img src={printLogo} alt="Logo" style={{ height: '35px', width: 'auto', objectFit: 'contain' }} referrerPolicy="no-referrer" />
+            )}
+            <h2 style={{ fontSize: '18px', fontWeight: '900', margin: '0', letterSpacing: '0.5px' }}>{companyName || 'مؤسستنا التجارية'}</h2>
           </div>
-          <div style={{ flex: 2, textAlign: 'center' }}>
-            <h1 style={{ fontSize: '18px', fontWeight: 'bold', margin: '0' }}>تسوية {pos.name || 'مبيعات'}</h1>
-          </div>
-          <div style={{ flex: 1, textAlign: 'left', fontSize: '14px', fontWeight: 'bold', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-            <div><span dir="ltr">{date || summary?.date || new Date().toLocaleDateString('en-GB')}</span></div>
-            <div><span dir="ltr">{new Date().toLocaleTimeString('ar-EG', {hour: '2-digit', minute:'2-digit'})}</span></div>
+          <div style={{ borderBottom: '1px double #000', margin: '4px auto 8px auto', width: '80%' }}></div>
+          <h1 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 6px 0', background: '#000', color: '#fff', padding: '3px 8px', display: 'inline-block', borderRadius: '2px' }}>تسوية {pos.name || 'وردية البيع'}</h1>
+          <div style={{ fontSize: '12px', color: '#333', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>التاريخ:</span>
+              <span style={{ fontWeight: 'bold' }}>{date || summary?.date || new Date().toLocaleDateString('en-GB')}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>الوقت:</span>
+              <span style={{ fontWeight: 'bold' }}>{new Date().toLocaleTimeString('ar-EG', {hour: '2-digit', minute:'2-digit', hour12: true})}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>المعرف:</span>
+              <span style={{ fontWeight: 'bold', fontFamily: 'monospace' }}>{pos.id.slice(0, 6).toUpperCase()}</span>
+            </div>
           </div>
         </div>
-        
-        <table style={{ width: '100%', marginBottom: '25px', borderCollapse: 'collapse', fontSize: '20px' }}>
+
+        {/* Decorative Separator */}
+        <div style={{ borderTop: '2px dashed #000', margin: '12px 0 16px 0' }}></div>
+
+        {/* Sales & Financials Table */}
+        <table style={{ width: '100%', marginBottom: '15px', borderCollapse: 'collapse', fontSize: '14px' }}>
+          <thead>
+            <tr style={{ borderBottom: '2px solid #000' }}>
+              <th style={{ textAlign: 'right', paddingBottom: '6px', fontWeight: '900', fontSize: '15px' }}>البيان</th>
+              <th style={{ textAlign: 'left', paddingBottom: '6px', fontWeight: '900', fontSize: '15px' }}>المبلغ</th>
+            </tr>
+          </thead>
           <tbody>
-            <tr>
-              <td style={{ padding: '8px 0' }}>إجمالي المبيعات</td>
-              <td style={{ padding: '8px 0', textAlign: 'left', fontWeight: 'bold' }} dir="ltr">{formatNum(pos.sales)}</td>
+            <tr style={{ borderBottom: '1px solid #ccc' }}>
+              <td style={{ padding: '8px 0', color: '#000', fontWeight: '800' }}>إجمالي المبيعات (+)</td>
+              <td style={{ padding: '8px 0', textAlign: 'left', fontWeight: '900', fontSize: '16px', fontFamily: 'monospace' }} dir="ltr">{formatNum(pos.sales)}</td>
             </tr>
-            <tr>
-              <td style={{ padding: '8px 0' }}>المرتجعات</td>
-              <td style={{ padding: '8px 0', textAlign: 'left', fontWeight: 'bold' }} dir="ltr">{formatNum(pos.returns)}</td>
+            <tr style={{ borderBottom: '1px solid #ccc' }}>
+              <td style={{ padding: '8px 0', color: '#000', fontWeight: '800' }}>إجمالي المرتجعات (-)</td>
+              <td style={{ padding: '8px 0', textAlign: 'left', fontWeight: '900', fontSize: '16px', fontFamily: 'monospace' }} dir="ltr">{formatNum(pos.returns)}</td>
             </tr>
-            <tr style={{ borderTop: '2px dashed #000', borderBottom: '2px dashed #000' }}>
-              <td style={{ padding: '12px 0', fontWeight: 'bold', fontSize: '26px' }}>صافي المبيعات</td>
-              <td style={{ padding: '12px 0', textAlign: 'left', fontWeight: 'bold', fontSize: '26px' }} dir="ltr">{formatNum(net)}</td>
+            <tr style={{ borderTop: '2px solid #000', borderBottom: '2px solid #000', backgroundColor: '#f5f5f5' }}>
+              <td style={{ padding: '10px 0', fontSize: '16px', fontWeight: '900' }}>صافي مبيعات الوردية</td>
+              <td style={{ padding: '10px 0', textAlign: 'left', fontSize: '18px', fontWeight: '900', fontFamily: 'monospace' }} dir="ltr">{formatNum(net)}</td>
             </tr>
-            <tr>
-              <td style={{ padding: '10px 0' }}>
-                الشبكات
-                {pos.networks?.length > 0 && <div style={{ fontSize: '16px', marginTop: '4px' }}>({pos.networks.map((n: number) => formatNum(n)).join(' + ')})</div>}
-              </td>
-              <td style={{ padding: '10px 0', textAlign: 'left', fontWeight: 'bold' }} dir="ltr">{formatNum(networksTotal)}</td>
+            <tr style={{ borderBottom: '1px solid #ccc' }}>
+              <td style={{ padding: '8px 0', color: '#000', fontWeight: '800' }}>خصم مبيعات الشبكة (-)</td>
+              <td style={{ padding: '8px 0', textAlign: 'left', fontWeight: '900', fontSize: '16px', fontFamily: 'monospace' }} dir="ltr">{formatNum(networksTotal)}</td>
             </tr>
+            {pos.networks?.length > 0 && (
+              <tr>
+                <td colSpan={2} style={{ padding: '6px 0 10px 0' }}>
+                  <div style={{ border: '1.5px solid #000', padding: '8px', borderRadius: '4px', backgroundColor: '#fcfcfc' }}>
+                    <div style={{ fontWeight: '900', fontSize: '13px', borderBottom: '1px solid #000', paddingBottom: '4px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>💳 تفاصيل مبيعات الشبكة (الكروت/مدى):</span>
+                      <span dir="ltr" style={{ fontWeight: '900' }}>({pos.networks.length} عملية)</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {pos.networks.map((n: any, idx: number) => {
+                        const amt = typeof n === 'number' ? n : n.amount || 0;
+                        const label = typeof n === 'object' && n.name ? n.name : `عملية شبكة #${idx + 1}`;
+                        return (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: '900' }}>
+                            <span>• {label}:</span>
+                            <span dir="ltr" style={{ fontWeight: '900', fontFamily: 'monospace' }}>{formatNum(amt)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div style={{ borderTop: '1px dashed #000', marginTop: '6px', paddingTop: '4px', display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: '900' }}>
+                      <span>إجمالي الشبكة:</span>
+                      <span dir="ltr" style={{ fontWeight: '900', fontFamily: 'monospace' }}>{formatNum(networksTotal)}</span>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
 
-        <div style={{ borderTop: '3px solid #000', borderBottom: '3px solid #000', margin: '30px 0', padding: '25px 0', textAlign: 'center' }}>
-          <div style={{ fontSize: '26px', fontWeight: 'bold', marginBottom: '10px' }}>المطلوب كاش في الدرج</div>
-          <div style={{ fontSize: '42px', fontWeight: 'bold' }} dir="ltr">{formatNum(net - networksTotal)}</div>
+        {/* Expected Cash Drawer */}
+        <div style={{ border: '2px solid #000', padding: '12px', textAlign: 'center', margin: '15px 0', borderRadius: '4px', backgroundColor: '#f9f9f9' }}>
+          <div style={{ fontSize: '13px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>المطلوب كاش في الدرج (دفترياً)</div>
+          <div style={{ fontSize: '28px', fontWeight: '900', letterSpacing: '-0.5px' }} dir="ltr">{formatNum(net - networksTotal)}</div>
         </div>
 
+        {/* Physical Audit Verification */}
         {pos.physicalCash !== undefined && (
-          <div style={{ textAlign: 'center', marginTop: '30px' }}>
-            <div style={{ fontSize: '26px' }}>الكاش الفعلي الموجود: <span dir="ltr" style={{ fontWeight: 'bold', fontSize: '32px', display: 'block', marginTop: '8px' }}>{formatNum(pos.physicalCash)}</span></div>
-            <div style={{ fontSize: '28px', fontWeight: 'bold', marginTop: '20px', padding: '15px', border: '3px dashed #000', borderRadius: '8px' }}>
-              {diff === 0 ? 'الدرج مطابق تماماً' : diff > 0 ? `النتيجة: زيادة ${formatNum(Math.abs(diff))}` : `النتيجة: عجز ${formatNum(Math.abs(diff))}`}
+          <div style={{ textAlign: 'center', marginTop: '15px' }}>
+            <div style={{ fontSize: '13px', color: '#000', fontWeight: '800' }}>الكاش الفعلي بالدرج (جرد):</div>
+            <div style={{ fontSize: '24px', fontWeight: '900', margin: '4px 0 12px 0', fontFamily: 'monospace' }} dir="ltr">{formatNum(pos.physicalCash)}</div>
+            
+            {/* Discrepancy Status Box */}
+            <div style={{ 
+              fontSize: '15px', 
+              fontWeight: '900', 
+              padding: '10px 6px', 
+              border: '2px dashed #000', 
+              borderRadius: '4px',
+              backgroundColor: diff === 0 ? '#fff' : '#f5f5f5'
+            }}>
+              {diff === 0 ? (
+                <span style={{ fontWeight: '900' }}>✓ الدرج مطابق تماماً</span>
+              ) : diff > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <span style={{ fontWeight: '900' }}>⚠ يوجد زيادة في الدرج</span>
+                  <span style={{ fontSize: '20px', fontWeight: '900', fontFamily: 'monospace' }} dir="ltr">+{formatNum(Math.abs(diff))}</span>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <span style={{ fontWeight: '900' }}>❌ يوجد عجز في الدرج</span>
+                  <span style={{ fontSize: '20px', fontWeight: '900', fontFamily: 'monospace' }} dir="ltr">-{formatNum(Math.abs(diff))}</span>
+                </div>
+              )}
             </div>
           </div>
         )}
         
-        <div style={{ marginTop: '50px', textAlign: 'center' }}>
-          <div style={{ fontSize: '20px', fontWeight: 'bold' }}>توقيع الكاشير</div>
-          <div style={{ marginTop: '50px', borderBottom: '2px dashed #000', margin: '50px 30px 0 30px' }}></div>
+        {/* Tearing Mark */}
+        <div style={{ borderTop: '2px dashed #000', margin: '20px 0' }}></div>
+
+        {/* Signatures Area */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '20px', fontSize: '12px' }}>
+          <div style={{ width: '45%', textAlign: 'center' }}>
+            <span style={{ fontWeight: 'bold', display: 'block', marginBottom: '25px' }}>توقيع الكاشير</span>
+            <div style={{ borderBottom: '1px dotted #000', width: '100%' }}></div>
+          </div>
+          <div style={{ width: '45%', textAlign: 'center' }}>
+            <span style={{ fontWeight: 'bold', display: 'block', marginBottom: '25px' }}>توقيع المشرف</span>
+            <div style={{ borderBottom: '1px dotted #000', width: '100%' }}></div>
+          </div>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: '40px', fontSize: '22px', paddingBottom: '30px', fontWeight: 'bold' }}>-- تم --</div>
+        <div style={{ textAlign: 'center', marginTop: '30px', fontSize: '11px', fontWeight: 'bold', color: '#555' }}>
+          <div>{companyName || 'مؤسستنا التجارية'}</div>
+        </div>
       </div>
     );
   }
@@ -455,8 +586,13 @@ const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat 
   return (
     <div dir="rtl" className="hidden print:block rtl p-8 w-[800px] print:w-full print:bg-white dark:bg-slate-900 print:bg-white text-black dark:text-white print:text-black font-sans mx-auto">
       <div className="flex justify-between items-start mb-4 pb-3 border-b-2 border-gray-300">
-        <div className="flex-1 text-right">
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+        <div className="flex-1 text-right flex items-center gap-3">
+          {printLogo && (
+            <img src={printLogo} alt="Logo" className="h-10 w-auto object-contain shrink-0" referrerPolicy="no-referrer" />
+          )}
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+          </div>
         </div>
         <div className="flex-[2] text-center">
           <h1 className="text-2xl font-black text-slate-900 dark:text-white print:text-black border-2 border-slate-900 dark:border-white print:border-slate-800 inline-block px-5 py-1.5 rounded-[4px] shadow-[2px_2px_0_0_rgba(17,24,39,1)] dark:shadow-[2px_2px_0_0_rgba(255,255,255,1)] print:shadow-[2px_2px_0_0_rgba(17,24,39,1)]">
@@ -519,6 +655,211 @@ const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat 
           )}
         </div>
       )}
+    </div>
+  );
+};
+
+const CashAuditPrintView = ({ companyName, state, summary, formatNum, shiftInfo, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
+  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
+  if (printFormat === 'thermal') {
+    return (
+      <div 
+        dir="rtl" 
+        className={`${isPreviewMode ? 'block' : 'hidden print:block'} bg-white text-black font-sans box-border`}
+        style={{
+          paddingRight: `${thermalMargins.right}px`,
+          paddingLeft: `${thermalMargins.left}px`,
+          paddingTop: `${thermalMargins.top}px`,
+          fontSize: '12px',
+          lineHeight: '1.4'
+        }}
+      >
+        <div className="text-center pb-2 border-b border-black mb-2 flex flex-col items-center gap-1.5">
+          {printLogo && (
+            <img src={printLogo} alt="Logo" className="h-10 w-auto object-contain max-h-[40px]" referrerPolicy="no-referrer" />
+          )}
+          <div>
+            <h2 className="font-bold text-sm">{companyName}</h2>
+            <h3 className="font-bold text-xs mt-1">محضر جرد الخزينة وتفنيد النقدية</h3>
+            <p className="text-[10px]" dir="ltr">{state.date} - {new Date().toLocaleTimeString('ar-EG', {hour: '2-digit', minute:'2-digit'})}</p>
+          </div>
+        </div>
+
+        {shiftInfo && (shiftInfo.shiftName || shiftInfo.cashierName) && (
+          <div className="text-[11px] mb-2 border-b border-dashed border-gray-400 pb-1">
+            {shiftInfo.shiftName && <div>الوردية: <b>{shiftInfo.shiftName}</b></div>}
+            {shiftInfo.cashierName && <div>أمين الخزينة: <b>{shiftInfo.cashierName}</b></div>}
+            {shiftInfo.receiverName && <div>المستلّم: <b>{shiftInfo.receiverName}</b></div>}
+          </div>
+        )}
+
+        <div className="mb-2">
+          <div className="font-bold border-b border-black pb-0.5 mb-1">تفنيد الفئات:</div>
+          {['500', '200', '100', '50', '20', '10', '5', '1'].map(denom => {
+            const count = state.cashDenominations?.[denom] || 0;
+            if (count === 0) return null;
+            return (
+              <div key={denom} className="flex justify-between text-[11px] py-0.5">
+                <span>فئة {denom}× {count}</span>
+                <span dir="ltr" className="font-mono">{formatNum(Number(denom) * count)}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="border-t border-black pt-1 mb-2">
+          <div className="flex justify-between font-bold text-xs py-0.5">
+            <span>إجمالي الفئات:</span>
+            <span dir="ltr">{formatNum(summary.physicalDenominations)}</span>
+          </div>
+          <div className="flex justify-between font-bold text-xs py-0.5">
+            <span>الكاش الفعلي المجلود:</span>
+            <span dir="ltr">{formatNum(summary.physicalCash)}</span>
+          </div>
+          <div className="flex justify-between font-bold text-xs py-0.5">
+            <span>الرصيد الدفتري المتوقع:</span>
+            <span dir="ltr">{formatNum(summary.expectedCash)}</span>
+          </div>
+          <div className="flex justify-between font-black text-xs border-t border-dashed border-black pt-1 mt-1">
+            <span>الفارق (عجز / فائض):</span>
+            <span dir="ltr">{summary.difference > 0 ? '+' : ''}{formatNum(summary.difference)}</span>
+          </div>
+        </div>
+
+        {shiftInfo?.varianceNotes && (
+          <div className="text-[10px] bg-gray-100 p-1 rounded mb-2 border border-gray-300">
+            <b>ملاحظات:</b> {shiftInfo.varianceNotes}
+          </div>
+        )}
+
+        <div className="mt-4 pt-2 border-t border-black text-center text-[10px] space-y-3">
+          <div>توقيع أمين الخزينة: ........................</div>
+          <div>توقيع المستلّم: ........................</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div dir="rtl" className="hidden print:block rtl w-full min-h-screen bg-white text-black font-sans p-8 box-border print:!m-0">
+      <div className="flex justify-between items-start mb-6 pb-4 border-b-4 border-double border-slate-800">
+        <div className="flex-1 text-right flex items-center gap-3">
+          {printLogo && (
+            <img src={printLogo} alt="Logo" className="h-12 w-auto object-contain shrink-0" referrerPolicy="no-referrer" />
+          )}
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">{companyName}</h2>
+            <p className="text-xs text-slate-600">محضر جرد وتفنيد نقدية الخزينة</p>
+          </div>
+        </div>
+        <div className="flex-[2] text-center">
+          <h1 className="text-2xl font-black text-slate-900 border-2 border-slate-900 inline-block px-5 py-2 rounded-[4px] shadow-[2px_2px_0_0_rgba(17,24,39,1)]">
+            محضر جرد الخزينة وتفنيـد النقدية
+          </h1>
+        </div>
+        <div className="flex-1 text-left flex flex-col items-end gap-1 text-xs font-bold">
+          <p className="border border-slate-300 bg-slate-50 px-2.5 py-1 rounded">التاريخ: <span dir="ltr">{state.date}</span></p>
+          <p className="border border-slate-300 bg-slate-50 px-2.5 py-1 rounded">الوردية: {shiftInfo?.shiftName || 'الوردية الأولى'}</p>
+          <p className="text-[11px] text-slate-500" dir="ltr">{new Date().toLocaleTimeString('ar-EG', {hour: '2-digit', minute:'2-digit'})}</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 mb-6 text-sm font-semibold bg-slate-50 p-4 border border-slate-300 rounded">
+        <div><span className="text-slate-500">أمين الخزينة المسلّم: </span> <span className="font-bold">{shiftInfo?.cashierName || 'غير محدد'}</span></div>
+        <div><span className="text-slate-500">المستلّم / المشرف: </span> <span className="font-bold">{shiftInfo?.receiverName || 'غير محدد'}</span></div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-6 mb-6">
+        <div className="border border-slate-300 rounded overflow-hidden">
+          <div className="bg-slate-100 font-bold p-2.5 border-b border-slate-300 text-center">تفنيد الفئات النقدية (Bills)</div>
+          <table className="w-full text-center text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                <th className="py-2">الفئة</th>
+                <th className="py-2">العدد</th>
+                <th className="py-2 text-left px-3">المجموع</th>
+              </tr>
+            </thead>
+            <tbody>
+              {['500', '200', '100', '50', '20', '10', '5', '1'].map(denom => {
+                const count = state.cashDenominations?.[denom] || 0;
+                const total = Number(denom) * count;
+                return (
+                  <tr key={denom} className="border-b border-slate-100">
+                    <td className="py-2 font-bold bg-slate-50/50">{denom} ر.س</td>
+                    <td className="py-2 font-mono">{count}</td>
+                    <td className="py-2 text-left px-3 font-mono font-bold" dir="ltr">{formatNum(total)}</td>
+                  </tr>
+                );
+              })}
+              <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
+                <td colSpan={2} className="py-2.5 px-3 text-right">إجمالي الفئات:</td>
+                <td className="py-2.5 text-left px-3 font-mono text-indigo-700 font-black" dir="ltr">{formatNum(summary.physicalDenominations)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex flex-col gap-4">
+          <div className="border border-slate-300 rounded p-4 bg-slate-50">
+            <h3 className="font-bold text-base border-b border-slate-300 pb-2 mb-3">نتيجة مطابقة الخزينة</h3>
+            <div className="flex justify-between py-1.5 border-b border-slate-200">
+              <span>الرصيد الدفتري المتوقع:</span>
+              <span className="font-mono font-bold" dir="ltr">{formatNum(summary.expectedCash)}</span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-slate-200">
+              <span>الكاش المجلود الفعلي:</span>
+              <span className="font-mono font-bold" dir="ltr">{formatNum(summary.physicalCash)}</span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-slate-200">
+              <span>الأموال المعلقة (صافي):</span>
+              <span className="font-mono font-bold" dir="ltr">{formatNum(summary.totalPendingOwedToUs - summary.totalPendingOwedByUs)}</span>
+            </div>
+            <div className="flex justify-between py-2 font-black text-lg border-t-2 border-slate-400 mt-2">
+              <span>الفارق (عجز / فائض):</span>
+              <span className={`font-mono ${summary.difference === 0 ? 'text-emerald-700' : summary.difference > 0 ? 'text-blue-700' : 'text-rose-700'}`} dir="ltr">
+                {summary.difference > 0 ? '+' : ''}{formatNum(summary.difference)}
+              </span>
+            </div>
+          </div>
+
+          {(state.customCashAmounts || []).length > 0 && (
+            <div className="border border-slate-300 rounded p-3">
+              <h4 className="font-bold text-xs text-slate-600 mb-2 border-b border-slate-200 pb-1">المبالغ النقدية المجمعة (الرزم)</h4>
+              <div className="flex flex-col gap-1 text-xs">
+                {state.customCashAmounts.map((item: any, i: number) => (
+                  <div key={i} className="flex justify-between py-1 border-b border-slate-100">
+                    <span>{item.name || 'رزمة نقدية'}</span>
+                    <span className="font-mono font-bold" dir="ltr">{formatNum(item.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {shiftInfo?.varianceNotes && (
+        <div className="border border-amber-300 bg-amber-50 p-4 rounded mb-6 text-sm">
+          <h4 className="font-bold text-amber-900 mb-1">ملاحظات وتفسير الفارق / الجرد:</h4>
+          <p className="text-amber-800 whitespace-pre-wrap">{shiftInfo.varianceNotes}</p>
+        </div>
+      )}
+
+      <div className="mt-12 pt-6 border-t-2 border-slate-300 grid grid-cols-3 gap-6 text-center text-xs font-bold">
+        <div>
+          <p className="mb-8">توقيع أمين الخزينة المسلّم</p>
+          <div className="border-b border-dashed border-slate-400 w-3/4 mx-auto"></div>
+        </div>
+        <div>
+          <p className="mb-8">توقيع المستلّم / المحاسب</p>
+          <div className="border-b border-dashed border-slate-400 w-3/4 mx-auto"></div>
+        </div>
+        <div>
+          <p className="mb-8">توقيع مدير الفرع / الاعتماد</p>
+          <div className="border-b border-dashed border-slate-400 w-3/4 mx-auto"></div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -1469,16 +1810,107 @@ const AddNameInput = ({ onAdd }: { onAdd: (name: string) => void }) => {
   );
 };
 
+const EditableTextInput = ({ value, onSave, ...props }: any) => {
+  const [localVal, setLocalVal] = useState<string>(value || '');
+
+  const stateRef = useRef({ localVal, value, onSave });
+  stateRef.current = { localVal, value, onSave };
+
+  useEffect(() => {
+    if (value !== localVal) {
+      setLocalVal(value || '');
+    }
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      const { localVal: finalVal, value: origVal, onSave: saveFn } = stateRef.current;
+      if (finalVal !== origVal) {
+        saveFn(finalVal);
+      }
+    };
+  }, []);
+
+  const handleChange = (e: any) => {
+    const val = e.target.value;
+    setLocalVal(val);
+    onSave(val);
+  };
+
+  const handleBlur = (e: any) => {
+    const val = localVal;
+    if (val !== value) {
+      onSave(val);
+    }
+    if (props.onBlur) {
+      props.onBlur(e);
+    }
+  };
+
+  const handleKeyDown = (e: any) => {
+    if (e.key === 'Enter') {
+      const val = localVal;
+      if (val !== value) {
+        onSave(val);
+      }
+      e.target.blur();
+    }
+    if (props.onKeyDown) {
+      props.onKeyDown(e);
+    }
+  };
+
+  return (
+    <Input 
+      value={localVal} 
+      onChange={handleChange} 
+      onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
+      {...props}
+    />
+  );
+};
+
 const EditableAmountInput = ({ value, onSave, ...props }: any) => {
   const [localVal, setLocalVal] = useState<string>(value !== undefined && value !== 0 ? value.toString() : value === 0 ? '0' : '');
 
+  const stateRef = useRef({ localVal, value, onSave });
+  stateRef.current = { localVal, value, onSave };
+
   useEffect(() => {
-    setLocalVal(value !== undefined && value !== 0 ? value.toString() : value === 0 ? '0' : '');
+    const currentNumeric = localVal === '' ? 0 : Number(localVal);
+    if (value !== currentNumeric) {
+      setLocalVal(value !== undefined && value !== 0 ? value.toString() : value === 0 ? '0' : '');
+    }
   }, [value]);
+
+  useEffect(() => {
+    return () => {
+      const { localVal: finalVal, value: origVal, onSave: saveFn } = stateRef.current;
+      const numeric = finalVal === '' ? '' : Number(finalVal);
+      if (numeric !== origVal && !isNaN(numeric as any)) {
+        saveFn(numeric);
+      }
+    };
+  }, []);
+
+  const handleChange = (e: any) => {
+    const val = e.target.value;
+    setLocalVal(val);
+    
+    if (val === '') {
+      onSave('');
+    } else {
+      const numeric = Number(val);
+      if (!isNaN(numeric)) {
+        onSave(numeric);
+      }
+    }
+  };
 
   const handleBlur = () => {
     const numeric = localVal === '' ? '' : Number(localVal);
-    if (numeric !== value) {
+    if (numeric !== value && !isNaN(numeric as any)) {
       onSave(numeric);
     }
   };
@@ -1486,7 +1918,7 @@ const EditableAmountInput = ({ value, onSave, ...props }: any) => {
   const handleKeyDown = (e: any) => {
     if (e.key === 'Enter') {
       const numeric = localVal === '' ? '' : Number(localVal);
-      if (numeric !== value) {
+      if (numeric !== value && !isNaN(numeric as any)) {
         onSave(numeric);
       }
       e.target.blur();
@@ -1497,7 +1929,7 @@ const EditableAmountInput = ({ value, onSave, ...props }: any) => {
     <Input 
       type="number" 
       value={localVal} 
-      onChange={(e: any) => setLocalVal(e.target.value)} 
+      onChange={handleChange} 
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       placeholder="المبلغ" 
@@ -1572,11 +2004,11 @@ key={item.id}
             )}
             <span className={`text-slate-300 text-xs font-bold select-none text-center ${onReorder && searchQuery === '' ? 'w-2' : 'w-4'}`}>{actualIndex + 1}</span>
             <div className="flex-1">
-              <Input 
+              <EditableTextInput 
                 id={`input-${field}-name-${item.id}`}
                 list={listId}
                 value={item.name} 
-                onChange={(e: any) => onUpdate(item.id, 'name', e.target.value)} 
+                onSave={(val: any) => onUpdate(item.id, 'name', val)} 
                 onBlur={(e: any) => onSaveName(field, e.target.value)}
                 placeholder="البيان (اختر من القائمة أو اكتب)" 
                 className="group-hover/row:border-slate-300 dark:border-slate-600/60 !rounded-[4px]"
@@ -2721,6 +3153,7 @@ export default function App() {
   const [showAddBranchModal, setShowAddBranchModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchCompany, setNewBranchCompany] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
@@ -2731,13 +3164,137 @@ export default function App() {
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   
   const [history, setHistory] = useState<DailySnapshot[]>([]);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'sales' | 'payments' | 'pending' | 'cash' | 'archive' | 'history' | 'ledger' | 'analytics' | 'settings' | 'admin'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'sales' | 'payments' | 'pending' | 'cash' | 'archive' | 'history' | 'ledger' | 'analytics' | 'settings' | 'admin' | 'shift' | 'bank_deposits' | 'audit_alerts' | 'ledger_accounts' | 'multi_analytics' | 'audit_logs'>('dashboard');
   const [reportSubTab, setReportSubTab] = useState<'ledger' | 'trial' | 'pl' | 'cashflow' | 'visuals'>('ledger');
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const isInitialLoad = useRef(true);
+
+  // New Shift, Mobile UX & Audit State
+  const [showShiftModal, setShowShiftModal] = useState(false);
+  const [showMobileDetails, setShowMobileDetails] = useState(false);
+
+  const logAuditEvent = (action: string, category: string, details: string, oldValue?: string, newValue?: string) => {
+    const newEntry: AuditLogEntry = {
+      id: generateId(),
+      timestamp: Date.now(),
+      userEmail: user?.email || userProfile?.email || 'كاشير الوردية',
+      action,
+      category,
+      details,
+      oldValue,
+      newValue
+    };
+    setState(prev => ({
+      ...prev,
+      auditLogs: [newEntry, ...(prev.auditLogs || [])]
+    }));
+  };
+
+  const handleAddBankDeposit = (item: any) => {
+    const newDeposit: Transaction = {
+      id: generateId(),
+      name: item.name,
+      amount: item.amount,
+      bankName: item.bankName,
+      status: item.status,
+      referenceNo: item.referenceNo,
+      attachmentUrl: item.attachmentUrl,
+      attachmentName: item.attachmentName,
+      createdAt: item.createdAt
+    };
+    setState(prev => ({
+      ...prev,
+      cashDeposits: [newDeposit, ...prev.cashDeposits]
+    }));
+    logAuditEvent('إضافة إيداع بنكي', 'الإيداعات البنكية', `إيداع ${item.amount} ر.س في ${item.bankName}`);
+    showToast('تم تسجيل عملية الإيداع بنجاح', 'success');
+  };
+
+  const handleUpdateBankDeposit = (id: string, updates: Partial<Transaction>) => {
+    setState(prev => ({
+      ...prev,
+      cashDeposits: prev.cashDeposits.map(d => d.id === id ? { ...d, ...updates } : d)
+    }));
+    if (updates.status) {
+      logAuditEvent('تغيير حالة الإيداع', 'الإيداعات البنكية', `تم تغيير الحالة إلى ${updates.status === 'confirmed' ? 'تم التأكيد' : 'قيد الإيداع'}`);
+      showToast('تم تحديث حالة الإيداع', 'success');
+    }
+  };
+
+  const handleDeleteBankDeposit = (id: string) => {
+    setState(prev => ({
+      ...prev,
+      cashDeposits: prev.cashDeposits.filter(d => d.id !== id)
+    }));
+    logAuditEvent('حذف إيداع بنكي', 'الإيداعات البنكية', `تم حذف الإيداع`);
+    showToast('تم حذف الإيداع بنجاح', 'success');
+  };
+
+  const handleAddLedgerAccount = (acc: any) => {
+    const newAcc: LedgerAccount = {
+      id: generateId(),
+      name: acc.name,
+      type: acc.type,
+      phone: acc.phone,
+      notes: acc.notes,
+      entries: []
+    };
+    setState(prev => ({
+      ...prev,
+      ledgerAccounts: [...(prev.ledgerAccounts || []), newAcc]
+    }));
+    logAuditEvent('إضافة حساب آجل', 'الذمم والحسابات', `فتح حساب جديد: ${acc.name}`);
+    showToast('تم فتح الحساب بنجاح', 'success');
+  };
+
+  const handleAddLedgerEntry = (accountId: string, entry: any) => {
+    const newEntry = {
+      id: generateId(),
+      ...entry
+    };
+    setState(prev => ({
+      ...prev,
+      ledgerAccounts: (prev.ledgerAccounts || []).map(acc => {
+        if (acc.id === accountId) {
+          return {
+            ...acc,
+            entries: [newEntry, ...(acc.entries || [])]
+          };
+        }
+        return acc;
+      })
+    }));
+    logAuditEvent('إضافة حركة كشف حساب', 'الذمم والحسابات', `حركة (${entry.description}) بقيمة ${entry.debit || entry.credit} ر.س`);
+    showToast('تم تسجيل الحركة بنجاح', 'success');
+  };
+
+  const handleDeleteLedgerEntry = (accountId: string, entryId: string) => {
+    setState(prev => ({
+      ...prev,
+      ledgerAccounts: (prev.ledgerAccounts || []).map(acc => {
+        if (acc.id === accountId) {
+          return {
+            ...acc,
+            entries: (acc.entries || []).filter(e => e.id !== entryId)
+          };
+        }
+        return acc;
+      })
+    }));
+    logAuditEvent('حذف حركة كشف حساب', 'الذمم والحسابات', `تم حذف حركة كشف حساب`);
+  };
+
+  const handleDeleteLedgerAccount = (accountId: string) => {
+    setState(prev => ({
+      ...prev,
+      ledgerAccounts: (prev.ledgerAccounts || []).filter(acc => acc.id !== accountId)
+    }));
+    logAuditEvent('حذف حساب آجل', 'الذمم والحسابات', `حذف حساب آجل بالكامل`);
+    showToast('تم حذف الحساب بنجاح', 'success');
+  };
   
   // Export State
   const [showExportModal, setShowExportModal] = useState(false);
@@ -2830,18 +3387,21 @@ export default function App() {
             if (Array.isArray(list)) {
               const index = list.findIndex((item: any) => item.id === itemId);
               if (index !== -1) {
+                // For non-POS data fields, focus the "name" (البيان) input of the row
+                const targetColumn = field === 'posData' ? column : 'name';
+
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   if (index < list.length - 1) {
                     const nextItem = list[index + 1];
-                    const nextEl = document.getElementById(`input-${field}-${column}-${nextItem.id}`);
+                    const nextEl = document.getElementById(`input-${field}-${targetColumn}-${nextItem.id}`);
                     if (nextEl) {
                       (nextEl as HTMLInputElement).focus();
                       (nextEl as HTMLInputElement).select();
                     }
                   } else if (index === list.length - 1) {
                     // Last row: automatically trigger add action!
-                    setLastAddedColumn(column);
+                    setLastAddedColumn(targetColumn);
                     if (field === 'posData') {
                       addPOSRow();
                     } else {
@@ -2852,7 +3412,7 @@ export default function App() {
                   e.preventDefault();
                   if (index > 0) {
                     const prevItem = list[index - 1];
-                    const prevEl = document.getElementById(`input-${field}-${column}-${prevItem.id}`);
+                    const prevEl = document.getElementById(`input-${field}-${targetColumn}-${prevItem.id}`);
                     if (prevEl) {
                       (prevEl as HTMLInputElement).focus();
                       (prevEl as HTMLInputElement).select();
@@ -2882,10 +3442,11 @@ export default function App() {
           (el as HTMLInputElement).focus();
           (el as HTMLInputElement).select();
         }
+        setLastAddedId(null);
       }, 80);
       return () => clearTimeout(timer);
     }
-  }, [lastAddedId, lastAddedColumn, state]);
+  }, [lastAddedId, lastAddedColumn]);
 
   const [theme, setTheme] = useState<'system'|'light'|'dark'>(() => {
     return (safeLocalStorage.getItem('smart_safe_theme') as any) || 'system';
@@ -2896,12 +3457,22 @@ export default function App() {
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark');
 
+    let activeTheme = theme;
     if (theme === 'system') {
-      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      root.classList.add(systemTheme);
-    } else {
-      root.classList.add(theme);
+      activeTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
+    root.classList.add(activeTheme);
+
+    // Dynamic browser theme-color for mobile header/status bar
+    try {
+      let metaThemeColor = document.querySelector('meta[name="theme-color"]');
+      if (!metaThemeColor) {
+        metaThemeColor = document.createElement('meta');
+        metaThemeColor.setAttribute('name', 'theme-color');
+        document.head.appendChild(metaThemeColor);
+      }
+      metaThemeColor.setAttribute('content', activeTheme === 'dark' ? '#0d182a' : '#ffffff');
+    } catch(e) {}
   }, [theme]);
 
   const [uiScale, setUiScale] = useState<number>(() => {
@@ -2946,6 +3517,107 @@ export default function App() {
     safeLocalStorage.setItem('smart_safe_thermal_margins', JSON.stringify(thermalMargins));
   }, [thermalMargins]);
 
+  const [appLogoUrl, setAppLogoUrl] = useState<string>(() => {
+    return safeLocalStorage.getItem('smart_safe_app_logo') || '';
+  });
+
+  const [faviconLogoUrl, setFaviconLogoUrl] = useState<string>(() => {
+    return safeLocalStorage.getItem('smart_safe_favicon_logo') || '';
+  });
+
+  const [pwaLogoUrl, setPwaLogoUrl] = useState<string>(() => {
+    return safeLocalStorage.getItem('smart_safe_pwa_logo') || '';
+  });
+
+  const [printLogoUrl, setPrintLogoUrl] = useState<string>(() => {
+    return safeLocalStorage.getItem('smart_safe_print_logo') || '';
+  });
+
+  const [logoSize, setLogoSize] = useState<number>(() => {
+    return Number(safeLocalStorage.getItem('smart_safe_logo_size') || 36);
+  });
+
+  const [logoPosition, setLogoPosition] = useState<'right'|'center'|'left'>(() => {
+    return (safeLocalStorage.getItem('smart_safe_logo_position') as any) || 'right';
+  });
+
+  const [logoBg, setLogoBg] = useState<'white'|'dark'|'transparent'>(() => {
+    return (safeLocalStorage.getItem('smart_safe_logo_bg') as any) || 'white';
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_app_logo', appLogoUrl);
+  }, [appLogoUrl]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_favicon_logo', faviconLogoUrl);
+    if (faviconLogoUrl) {
+      let link: HTMLLinkElement | null = document.querySelector("link[rel*='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.getElementsByTagName('head')[0].appendChild(link);
+      }
+      link.href = faviconLogoUrl;
+    }
+  }, [faviconLogoUrl]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_pwa_logo', pwaLogoUrl);
+    let appleLink: HTMLLinkElement | null = document.querySelector("link[rel='apple-touch-icon']");
+    if (pwaLogoUrl && appleLink) {
+      appleLink.href = pwaLogoUrl;
+    }
+  }, [pwaLogoUrl]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_print_logo', printLogoUrl);
+  }, [printLogoUrl]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_logo_size', logoSize.toString());
+  }, [logoSize]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_logo_position', logoPosition);
+  }, [logoPosition]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_logo_bg', logoBg);
+  }, [logoBg]);
+
+  const currentLogo = appLogoUrl || appLogo;
+
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  const handleSaveCompanySettingsToDb = async () => {
+    if (!currentBranchId) {
+      showToast("برجاء اختيار فرع أولاً لحفظ البيانات في السحابة", "error");
+      return;
+    }
+    setIsSavingSettings(true);
+    try {
+      await updateDoc(doc(db, 'branches', currentBranchId), {
+        companyName: companyName.trim(),
+        appLogoUrl: appLogoUrl,
+        faviconLogoUrl: faviconLogoUrl,
+        pwaLogoUrl: pwaLogoUrl,
+        printLogoUrl: printLogoUrl,
+        logoSize: logoSize,
+        logoPosition: logoPosition,
+        logoBg: logoBg
+      });
+      // also update local branches list state
+      setBranches(prev => prev.map(b => b.id === currentBranchId ? { ...b, companyName: companyName.trim(), appLogoUrl: appLogoUrl } : b));
+      showToast("تم حفظ الاسم وجميع الشعارات وإعدادات المظهر بنجاح في قاعدة البيانات", "success");
+    } catch (e) {
+      console.error(e);
+      showToast("فشل في حفظ البيانات بقاعدة البيانات", "error");
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
   const showToast = (message: string, type: 'success'|'error' = 'success') => {
     setToast({message, type});
     setTimeout(() => setToast(null), 3000);
@@ -2954,11 +3626,35 @@ export default function App() {
 
   const loadBranchData = async (branchId: string) => {
     try {
+      // Load custom branch company name and logo if available
+      const branchDocRef = doc(db, 'branches', branchId);
+      const branchDocSnap = await getDoc(branchDocRef);
+      if (branchDocSnap.exists()) {
+        const branchData = branchDocSnap.data();
+        if (branchData.companyName) setCompanyName(branchData.companyName);
+        if (branchData.appLogoUrl !== undefined) setAppLogoUrl(branchData.appLogoUrl);
+        if (branchData.faviconLogoUrl !== undefined) setFaviconLogoUrl(branchData.faviconLogoUrl);
+        if (branchData.pwaLogoUrl !== undefined) setPwaLogoUrl(branchData.pwaLogoUrl);
+        if (branchData.printLogoUrl !== undefined) setPrintLogoUrl(branchData.printLogoUrl);
+        if (branchData.logoSize !== undefined) setLogoSize(branchData.logoSize);
+        if (branchData.logoPosition !== undefined) setLogoPosition(branchData.logoPosition);
+        if (branchData.logoBg !== undefined) setLogoBg(branchData.logoBg);
+      }
+
       const docRef = doc(db, `branches/${branchId}/treasury/state`);
       const docSnap = await getDoc(docRef);
       
       if (docSnap.exists()) {
-        const data = docSnap.data() as AppState;
+        const loadedData = docSnap.data() as AppState;
+        const defaultState = getInitialState();
+        const data = {
+          ...defaultState,
+          ...loadedData,
+          savedNames: {
+            ...defaultState.savedNames,
+            ...(loadedData.savedNames || {})
+          }
+        };
         if (data.posData) {
           data.posData = data.posData.map(p => ({
             ...p,
@@ -2988,13 +3684,15 @@ export default function App() {
     try {
       const newBranch = {
         name: newBranchName.trim(),
+        companyName: newBranchCompany.trim() || 'اسم شركتك هنا',
         createdAt: Date.now()
       };
       const docRef = await addDoc(collection(db, 'branches'), newBranch);
       setBranches(prev => [...prev, { id: docRef.id, ...newBranch }]);
-      showToast("تمت إضافة الفرع بنجاح", "success");
+      showToast("تمت إضافة الفرع بنجاح للشركة المحددة", "success");
       setShowAddBranchModal(false);
       setNewBranchName('');
+      setNewBranchCompany('');
     } catch (e) {
       showToast("خطأ في إضافة الفرع", "error");
     }
@@ -3010,14 +3708,20 @@ export default function App() {
     }
   };
 
-  const handleUpdateBranch = async (branchId: string, newName: string) => {
+  const handleUpdateBranch = async (branchId: string, newName: string, newCompanyName: string = '') => {
     if (!newName.trim() || !user || userProfile?.role !== 'admin') return;
     try {
-      await updateDoc(doc(db, 'branches', branchId), { name: newName.trim() });
-      setBranches(prev => prev.map(b => b.id === branchId ? { ...b, name: newName.trim() } : b));
-      showToast("تم تحديث اسم الفرع بنجاح", "success");
+      await updateDoc(doc(db, 'branches', branchId), { 
+        name: newName.trim(),
+        companyName: newCompanyName.trim()
+      });
+      setBranches(prev => prev.map(b => b.id === branchId ? { ...b, name: newName.trim(), companyName: newCompanyName.trim() } : b));
+      if (currentBranchId === branchId) {
+        setCompanyName(newCompanyName.trim() || 'اسم شركتك هنا');
+      }
+      showToast("تم تحديث بيانات الشركة والفرع بنجاح", "success");
     } catch (e) {
-      showToast("خطأ في تحديث الفرع", "error");
+      showToast("خطأ في تحديث البيانات", "error");
     }
   };
 
@@ -3048,10 +3752,26 @@ export default function App() {
         // If it hangs, we can try to fall back to local data gracefully
         const saved = safeLocalStorage.getItem('treasury_app_data');
         if (saved && isMounted) {
-            try { setState(JSON.parse(saved)); } catch(e) {}
+            try {
+              const parsed = JSON.parse(saved);
+              const defaultState = getInitialState();
+              setState({
+                ...defaultState,
+                ...parsed,
+                savedNames: {
+                  ...defaultState.savedNames,
+                  ...(parsed.savedNames || {})
+                }
+              });
+            } catch(e) {}
         }
       }
     }, 7000);
+
+    if (!auth) {
+      if (isMounted) setLoading(false);
+      return;
+    }
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
@@ -3182,11 +3902,30 @@ export default function App() {
     }
   };
 
-  const [printView, setPrintView] = useState<'none' | 'comprehensive_a4' | 'daily' | 'daily_thermal' | 'pending' | 'pos' | 'pos_thermal' | 'history' | 'history_thermal'>('none');
+  const [shiftInfo, setShiftInfo] = useState({
+    shiftName: 'الوردية الأولى',
+    cashierName: '',
+    receiverName: '',
+    varianceNotes: ''
+  });
+
+  const [printView, setPrintView] = useState<'none' | 'comprehensive_a4' | 'daily' | 'daily_thermal' | 'pending' | 'pos' | 'pos_thermal' | 'history' | 'history_thermal' | 'cash_audit' | 'cash_audit_thermal'>('none');
   const [activePrintPosId, setActivePrintPosId] = useState<string | null>(null);
   const [printSnapshot, setPrintSnapshot] = useState<{state: AppState, summary: ReturnType<typeof getSummary>} | null>(null);
   const [showCalculator, setShowCalculator] = useState(false);
-  const [thermalPreviewData, setThermalPreviewData] = useState<{ type: 'daily' | 'pos' | 'history', id?: string, snap?: any } | null>(null);
+  const [thermalPreviewData, setThermalPreviewData] = useState<{ type: 'daily' | 'pos' | 'history' | 'cash_audit', id?: string, snap?: any } | null>(null);
+
+  const handlePrintCashAudit = (format: 'a4' | 'thermal' = 'a4') => {
+    if (format === 'thermal') {
+      setThermalPreviewData({ type: 'cash_audit' });
+      return;
+    }
+    setPrintView('cash_audit');
+    setIsExporting(true);
+    setTimeout(() => {
+      window.print();
+    }, 500);
+  };
 
   const [pdfCaptureView, setPdfCaptureView] = useState<'none' | 'daily' | 'comprehensive_a4' | 'pending'>('none');
   const [isGeneratingAppPdf, setIsGeneratingAppPdf] = useState(false);
@@ -3577,7 +4316,7 @@ const handleCopyDailyReport = () => {
   const addTransaction = (field: keyof AppState) => {
     const newId = generateId();
     setLastAddedId(newId);
-    setState(prev => ({ ...prev, [field]: [...(prev[field] as Transaction[]), { id: newId, name: '', amount: 0 }] }));
+    setState(prev => ({ ...prev, [field]: [...(prev[field] as Transaction[] || []), { id: newId, name: '', amount: 0 }] }));
   };
 
   const addPOSRow = () => {
@@ -3591,7 +4330,7 @@ const handleCopyDailyReport = () => {
 
   const updateTransaction = (field: keyof AppState, id: string, key: 'name' | 'amount', value: string | number) => {
     setState(prev => {
-      const list = prev[field] as Transaction[];
+      const list = (prev[field] as Transaction[]) || [];
       return {
         ...prev,
         [field]: list.map(t => {
@@ -3770,15 +4509,15 @@ const handleCopyDailyReport = () => {
   };
 
   const removeTransaction = (field: keyof AppState, id: string) => {
-    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[]).filter(t => t.id !== id) }));
+    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[] || []).filter(t => t.id !== id) }));
   };
 
   const togglePin = (field: keyof AppState, id: string) => {
-    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[]).map(t => t.id === id ? { ...t, isPinned: !t.isPinned } : t) }));
+    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[] || []).map(t => t.id === id ? { ...t, isPinned: !t.isPinned } : t) }));
   };
 
   const toggleSummary = (field: keyof AppState, id: string) => {
-    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[]).map(t => t.id === id ? { ...t, showInSummary: !t.showInSummary } : t) }));
+    setState(prev => ({ ...prev, [field]: (prev[field] as Transaction[] || []).map(t => t.id === id ? { ...t, showInSummary: !t.showInSummary } : t) }));
   };
 
   const archivePendingFund = (field: 'pendingFundsOwedToUs' | 'pendingFundsOwedByUs', id: string) => {
@@ -4693,7 +5432,6 @@ const handleCopyDailyReport = () => {
     );
   }
 
-  
   if (!user && !skipLogin) {
     return (
       <div className="fixed inset-0 bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-200 flex flex-col justify-center items-center p-4 selection:bg-slate-200 dark:selection:bg-slate-800/500 selection:text-black dark:text-white print:text-black" dir="rtl">
@@ -4808,75 +5546,57 @@ const handleCopyDailyReport = () => {
   if (currentAppView === 'launcher') {
     return (
       <>
-      <div className="fixed inset-0 bg-slate-900 text-white overflow-hidden flex flex-col" dir="rtl">
+      <div className="fixed inset-0 bg-slate-950 text-slate-100 overflow-hidden flex flex-col transition-colors duration-200" dir="rtl">
         {/* Abstract Background pattern */}
-        <div className="absolute inset-0 opacity-10" style={{
-          backgroundImage: 'radial-gradient(circle at 50% 50%, #1A1A1A 0%, transparent 60%), linear-gradient(0deg, transparent 24%, rgba(255, 255, 255, .1) 25%, rgba(255, 255, 255, .1) 26%, transparent 27%, transparent 74%, rgba(255, 255, 255, .1) 75%, rgba(255, 255, 255, .1) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, rgba(255, 255, 255, .1) 25%, rgba(255, 255, 255, .1) 26%, transparent 27%, transparent 74%, rgba(255, 255, 255, .1) 75%, rgba(255, 255, 255, .1) 76%, transparent 77%, transparent)',
+        <div className="absolute inset-0 opacity-15" style={{
+          backgroundImage: 'radial-gradient(circle at 50% 50%, #1e1b4b 0%, transparent 60%), linear-gradient(0deg, transparent 24%, rgba(255, 255, 255, .05) 25%, rgba(255, 255, 255, .05) 26%, transparent 27%, transparent 74%, rgba(255, 255, 255, .05) 75%, rgba(255, 255, 255, .05) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, rgba(255, 255, 255, .05) 25%, rgba(255, 255, 255, .05) 26%, transparent 27%, transparent 74%, rgba(255, 255, 255, .05) 75%, rgba(255, 255, 255, .05) 76%, transparent 77%, transparent)',
           backgroundSize: '100% 100%, 50px 50px, 50px 50px'
         }}></div>
 
         {/* Status Bar */}
-        <div className="relative z-10 shrink-0 flex justify-between items-start px-6 py-4 drop-shadow-md border-b border-white/5 bg-[#0d182a] text-white">
+        <div className="relative z-10 shrink-0 flex justify-between items-center px-6 py-4 border-b border-slate-900 bg-slate-900/80 backdrop-blur-xl text-slate-100 transition-colors">
           <div className="flex items-center gap-3">
-             <div className="w-10 h-10 relative">
-               <svg viewBox="0 0 100 100" className="w-full h-full">
-                 <defs>
-                   <linearGradient id="rezoraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                     <stop offset="0%" stopColor="#2563eb" />
-                     <stop offset="100%" stopColor="#00bfa6" />
-                   </linearGradient>
-                 </defs>
-                 <rect x="5" y="32" width="22" height="6" rx="3" fill="url(#rezoraGrad)" />
-                 <rect x="12" y="47" width="15" height="6" rx="3" fill="url(#rezoraGrad)" />
-                 <rect x="18" y="62" width="9" height="6" rx="3" fill="url(#rezoraGrad)" />
-                 <path d="M 36 25 L 36 75" stroke="url(#rezoraGrad)" strokeWidth="10" strokeLinecap="round" />
-                 <path d="M 36 25 C 55 25, 68 30, 68 47 C 68 62, 53 65, 36 65" fill="none" stroke="url(#rezoraGrad)" strokeWidth="10" strokeLinecap="round" />
-                 <path d="M 50 55 L 72 75" stroke="url(#rezoraGrad)" strokeWidth="10" strokeLinecap="round" />
-               </svg>
+             <div className={`h-10 relative flex items-center bg-slate-900/50 text-white rounded px-2 border border-slate-800`}>
+               <img src={currentLogo} alt={companyName || "Cash Manager"} style={{ height: `${Math.min(logoSize, 32)}px` }} className="max-w-full object-contain" referrerPolicy="no-referrer" />
              </div>
              <div>
                <h1 className="text-xl font-extrabold tracking-tight flex items-center gap-2 leading-none">
-                 <span className="text-white drop-shadow font-poppins text-2xl font-black">Rezora</span>
-                 <span className="text-[10px] text-[#00bfa6] bg-white/10 border border-white/10 px-1.5 py-0.5 rounded font-bold tracking-widest font-mono uppercase">ERP</span>
+                 <span className="text-[10px] text-emerald-400 bg-white/10 border border-white/10 px-1.5 py-0.5 rounded font-bold tracking-widest font-mono uppercase">ERP</span>
                </h1>
              </div>
           </div>
 
-          <div className="flex flex-col items-end gap-1 mt-1 text-white/90">
-            <span className="text-sm font-bold tracking-wide drop-shadow-md font-mono">{new Date().toLocaleTimeString('ar-SA', { hour12: true, hour: '2-digit', minute: '2-digit' })}</span>
-            <div className="text-[11px] font-medium drop-shadow-md opacity-80">
-              {new Date().toLocaleDateString('ar-SA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          <div className="flex items-center gap-3">
+            <button 
+              onClick={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))} 
+              className="flex items-center justify-center text-slate-400 hover:text-white w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 transition-colors active:scale-95" 
+              title={theme === 'dark' ? 'تغيير للوضع الفاتح' : 'تغيير للوضع الداكن'}
+            >
+              {theme === 'dark' ? <Sun size={18} strokeWidth={1.5} className="text-amber-400" /> : <Moon size={18} strokeWidth={1.5} />}
+            </button>
+
+            <div className="flex flex-col items-end gap-0.5 text-slate-300">
+              <span className="text-sm font-bold tracking-wide font-mono">{new Date().toLocaleTimeString('ar-SA', { hour12: true, hour: '2-digit', minute: '2-digit' })}</span>
+              <div className="text-[11px] font-medium opacity-80">
+                {new Date().toLocaleDateString('ar-SA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+              </div>
             </div>
           </div>
         </div>
 
-        <div className="relative z-10 flex-1 flex flex-col pb-6 justify-between">
+        <div className="relative z-10 flex-1 flex flex-col pb-6 justify-between overflow-y-auto">
 
           {/* Apps Grid (TOP) */}
           <div className="pt-8 grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-x-4 gap-y-8 px-6 max-w-4xl mx-auto w-full">
-            {/* Treasury App */}
+            {/* Treasury App (Cash Manager) */}
             <button 
               onClick={() => setCurrentAppView('treasury')}
               className="flex flex-col items-center gap-2 group active:scale-95 transition-all"
             >
-              <div className="w-[72px] h-[72px] bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-xl ring-1 ring-white/10 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1 group-hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50">
-                {/* Simplified Logo icon for app */}
-                <svg viewBox="0 0 100 100" className="w-10 h-10 drop-shadow-md mb-0.5">
-                  <defs>
-                    <linearGradient id="rezoraAppGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#2563eb" />
-                      <stop offset="100%" stopColor="#00bfa6" />
-                    </linearGradient>
-                  </defs>
-                  <rect x="5" y="32" width="22" height="6" rx="3" fill="url(#rezoraAppGrad)" />
-                  <rect x="12" y="47" width="15" height="6" rx="3" fill="url(#rezoraAppGrad)" />
-                  <rect x="18" y="62" width="9" height="6" rx="3" fill="url(#rezoraAppGrad)" />
-                  <path d="M 36 25 L 36 75" stroke="url(#rezoraAppGrad)" strokeWidth="10" strokeLinecap="round" />
-                  <path d="M 36 25 C 55 25, 68 30, 68 47 C 68 62, 53 65, 36 65" fill="none" stroke="url(#rezoraAppGrad)" strokeWidth="10" strokeLinecap="round" />
-                  <path d="M 50 55 L 72 75" stroke="url(#rezoraAppGrad)" strokeWidth="10" strokeLinecap="round" />
-                </svg>
+              <div className="w-[72px] h-[72px] bg-slate-900 hover:bg-slate-900/80 rounded-[18px] shadow-xl border border-slate-800 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1">
+                <Wallet size={30} className="text-emerald-400 drop-shadow-xs" />
               </div>
-              <span className="text-xs font-bold drop-shadow-md tracking-wide text-white/90">rezora Cash Manager</span>
+              <span className="text-xs font-bold drop-shadow-xs tracking-wide text-slate-300 group-hover:text-white">Cash Manager</span>
             </button>
 
             {/* Attendance App */}
@@ -4884,36 +5604,36 @@ const handleCopyDailyReport = () => {
               onClick={() => setCurrentAppView('attendance')}
               className="flex flex-col items-center gap-2 group active:scale-95 transition-all"
             >
-              <div className="w-[72px] h-[72px] bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-xl ring-1 ring-white/10 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1 group-hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50">
-                <CalendarDays size={28} className="text-[#2563eb] dark:text-blue-400 drop-shadow-md" />
+              <div className="w-[72px] h-[72px] bg-slate-900 hover:bg-slate-900/80 rounded-[18px] shadow-xl border border-slate-800 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1">
+                <CalendarDays size={30} className="text-blue-400 drop-shadow-xs" />
               </div>
-              <span className="text-xs font-bold drop-shadow-md tracking-wide text-white/90">كشف الدوام</span>
+              <span className="text-xs font-bold drop-shadow-xs tracking-wide text-slate-300 group-hover:text-white">كشف الدوام</span>
             </button>
 
             {/* Dummy Apps */}
             {[
-              { name: 'المبيعات', icon: Receipt, color: '#1A1A1A', disabled: true },
-              { name: 'المخازن', icon: BookOpen, color: '#1A1A1A', disabled: true },
-              { name: 'الموظفين', icon: LogIn, color: '#1A1A1A', disabled: true },
-              { name: 'التحليلات', icon: BarChart3, color: '#1A1A1A', disabled: true },
-              { name: 'المشتريات', icon: Wallet, color: '#1A1A1A', disabled: true },
-              { name: 'الإعدادات', icon: Settings, color: '#1A1A1A', disabled: false, action: () => setShowSettingsModal(true) }
+              { name: 'المبيعات', icon: Receipt, disabled: true },
+              { name: 'المخازن', icon: BookOpen, disabled: true },
+              { name: 'الموظفين', icon: LogIn, disabled: true },
+              { name: 'التحليلات', icon: BarChart3, disabled: true },
+              { name: 'المشتريات', icon: Wallet, disabled: true },
+              { name: 'الإعدادات', icon: Settings, disabled: false, action: () => setShowSettingsModal(true) }
             ].map((app, idx) => (
               <button 
                 key={idx}
                 onClick={app.action}
-                className={`flex flex-col items-center gap-2 group transition-all ${app.disabled ? 'opacity-60 cursor-not-allowed hover:opacity-100' : 'opacity-100 active:scale-95'}`}
+                className={`flex flex-col items-center gap-2 group transition-all ${app.disabled ? 'opacity-40 cursor-not-allowed' : 'opacity-100 active:scale-95'}`}
               >
-                <div className={`w-[72px] h-[72px] rounded-[4px] shadow-xl ring-1 ring-white/10 flex items-center justify-center ${app.disabled ? 'bg-white dark:bg-slate-900 print:bg-white/80' : 'bg-white dark:bg-slate-900 print:bg-white hover:-translate-y-1 hover:shadow-2xl hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 transition-all'}`}>
-                  <app.icon size={28} className="text-slate-900 dark:text-white drop-shadow-md" />
+                <div className={`w-[72px] h-[72px] rounded-[18px] shadow-lg border flex items-center justify-center ${app.disabled ? 'bg-slate-950/40 border-slate-900/60' : 'bg-slate-900 hover:bg-slate-900/80 border-slate-800 hover:-translate-y-1 hover:shadow-2xl transition-all'}`}>
+                  <app.icon size={28} className={`${app.disabled ? 'text-slate-600' : 'text-slate-400 group-hover:text-slate-200'} drop-shadow-xs`} />
                 </div>
-                <span className={`text-xs font-bold drop-shadow-md tracking-wide ${app.disabled ? 'text-white/80' : 'text-white/90'}`}>{app.name}</span>
+                <span className={`text-xs font-bold drop-shadow-xs tracking-wide ${app.disabled ? 'text-slate-600' : 'text-slate-300 group-hover:text-white'}`}>{app.name}</span>
               </button>
             ))}
           </div>
 
-          <div className="text-center text-white/50 text-[11px] font-medium mt-auto w-full">
-            تم التطوير بواسطة <span className="font-bold text-white/80 tracking-wide text-xs">Eng. Khaled Rizk</span>
+          <div className="text-center text-slate-600 text-[11px] font-medium mt-auto w-full">
+            تم التطوير بواسطة <span className="font-bold text-slate-500 tracking-wide text-xs">Eng. Khaled Rizk</span>
           </div>
         </div>
       </div>
@@ -4923,6 +5643,20 @@ const handleCopyDailyReport = () => {
         onClose={() => setShowSettingsModal(false)}
         companyName={companyName}
         setCompanyName={setCompanyName}
+        appLogoUrl={appLogoUrl}
+        setAppLogoUrl={setAppLogoUrl}
+        faviconLogoUrl={faviconLogoUrl}
+        setFaviconLogoUrl={setFaviconLogoUrl}
+        pwaLogoUrl={pwaLogoUrl}
+        setPwaLogoUrl={setPwaLogoUrl}
+        printLogoUrl={printLogoUrl}
+        setPrintLogoUrl={setPrintLogoUrl}
+        logoSize={logoSize}
+        setLogoSize={setLogoSize}
+        logoPosition={logoPosition}
+        setLogoPosition={setLogoPosition}
+        logoBg={logoBg}
+        setLogoBg={setLogoBg}
         theme={theme}
         setTheme={setTheme}
         uiScale={uiScale}
@@ -4941,6 +5675,8 @@ const handleCopyDailyReport = () => {
         savedNames={state?.savedNames || {}}
         addSavedName={addSavedName}
         removeSavedName={removeSavedName}
+        handleSaveCompanySettings={handleSaveCompanySettingsToDb}
+        isSavingSettings={isSavingSettings}
       />
       </>
     );
@@ -4960,41 +5696,27 @@ const handleCopyDailyReport = () => {
       <div style={{ zoom: uiScale }}>
       <div className={printView !== 'none' ? 'print:hidden' : ''}>
         <div className="sticky top-0 z-50 bg-[#0d182a] text-white print:hidden transition-all shadow-md px-4">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16 sm:h-[4.5rem]">
+        <div className="max-w-7xl mx-auto px-2 md:px-4">
+          <div className="flex justify-between items-center h-14 md:h-16">
             {/* Logo/Name on the right side (RTL start) */}
-            <div className="flex items-center gap-4">
+            <div className={`flex items-center gap-3 ${logoPosition === 'center' ? 'mx-auto' : logoPosition === 'left' ? 'flex-row-reverse' : ''}`}>
               <button 
                 onClick={() => setCurrentAppView('launcher')}
-                className="w-10 h-10 flex items-center justify-center hover:bg-white/10 text-white rounded-[3px] transition-all"
-                title="الرئيسية (rezora)"
+                className="w-8 h-8 md:w-10 md:h-10 flex items-center justify-center hover:bg-white/10 text-white rounded-[3px] transition-all"
+                title="الرئيسية (Cash Manager)"
               >
-                <ArrowRight size={20} />
+                <ArrowRight size={18} />
               </button>
               
-              <div className="flex items-center gap-2.5 px-3 py-1.5">
-                <div className="w-9 h-9 md:w-11 md:h-11 bg-[#0d182a] rounded-[4px] flex items-center justify-center ring-1 ring-white/10 overflow-hidden">
-                  <svg viewBox="0 0 100 100" className="w-7 h-7 mt-0.5">
-                    <defs>
-                      <linearGradient id="rezoraHeaderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor="#2563eb" />
-                        <stop offset="100%" stopColor="#00bfa6" />
-                      </linearGradient>
-                    </defs>
-                    <rect x="5" y="32" width="22" height="6" rx="3" fill="url(#rezoraHeaderGrad)" />
-                    <rect x="12" y="47" width="15" height="6" rx="3" fill="url(#rezoraHeaderGrad)" />
-                    <rect x="18" y="62" width="9" height="6" rx="3" fill="url(#rezoraHeaderGrad)" />
-                    <path d="M 36 25 L 36 75" stroke="url(#rezoraHeaderGrad)" strokeWidth="10" strokeLinecap="round" />
-                    <path d="M 36 25 C 55 25, 68 30, 68 47 C 68 62, 53 65, 36 65" fill="none" stroke="url(#rezoraHeaderGrad)" strokeWidth="10" strokeLinecap="round" />
-                    <path d="M 50 55 L 72 75" stroke="url(#rezoraHeaderGrad)" strokeWidth="10" strokeLinecap="round" />
-                  </svg>
-                </div>
-                <div className="flex flex-col items-start translate-y-0.5">
-                  <div className="flex items-center gap-1.5 leading-none">
-                    <h1 className="font-bold text-white text-base md:text-xl tracking-tight leading-none">rezora</h1>
-                    <span className="text-white font-normal text-xs md:text-[15px] tracking-wide font-poppins leading-none">Cash Manager</span>
-                  </div>
-                  <span className="text-[9px] md:text-[10px] text-brand-100 font-normal">نظام مطابقة الخزينة والوردية الذكي</span>
+              <div className="flex items-center py-1">
+                <div className={`h-11 md:h-13 ${logoBg === 'transparent' ? 'bg-transparent' : logoBg === 'dark' ? 'bg-slate-900 text-white border border-slate-700' : 'bg-white text-slate-900 ring-1 ring-white/10'} rounded-[6px] px-3 flex items-center justify-center overflow-hidden shadow-xs transition-all duration-300`}>
+                  <img 
+                    src={currentLogo} 
+                    alt={companyName || "Cash Manager"} 
+                    style={{ height: `${logoSize}px` }} 
+                    className="max-w-full object-contain" 
+                    referrerPolicy="no-referrer" 
+                  />
                 </div>
               </div>
             </div>
@@ -5008,9 +5730,75 @@ const handleCopyDailyReport = () => {
                 </button>
               ) : (
                 <>
-                  {userProfile?.role === 'admin' && (
-                    <div className="flex items-center gap-2 max-w-[130px] sm:max-w-xs">
-                      <select value={currentBranchId || ''} 
+                  {/* Connection Status Indicator */}
+                  <div 
+                    className={`flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full border transition-all ${
+                      isOnline 
+                        ? 'bg-emerald-950/40 text-emerald-400 border-emerald-800/40' 
+                        : 'bg-rose-950/40 text-rose-400 border-rose-800/40 animate-pulse'
+                    }`}
+                    title={isOnline ? 'متصل سحابياً' : 'مزامنة تلقائية دون اتصال'}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-rose-500 animate-ping'}`}></span>
+                    <span className="hidden sm:inline text-[10px]">{isOnline ? 'متصل سحابياً' : 'مزامنة تلقائية دون اتصال'}</span>
+                  </div>
+
+                  <button 
+                    onClick={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))} 
+                    className="flex items-center justify-center text-slate-400 hover:text-white w-9 h-9 rounded-full hover:bg-slate-800/60 transition-colors active:scale-95" 
+                    title={theme === 'dark' ? 'تغيير للوضع الفاتح' : 'تغيير للوضع الداكن'}
+                  >
+                    {theme === 'dark' ? <Sun size={18} strokeWidth={1.5} className="text-amber-400" /> : <Moon size={18} strokeWidth={1.5} />}
+                  </button>
+                  <button onClick={() => setShowCalculator(true)} className={`flex items-center justify-center w-9 h-9 rounded-full transition-colors active:scale-95 ${showCalculator ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800/60'}`} title="آلة حاسبة">
+                    <Calculator size={18} strokeWidth={1.5} />
+                  </button>
+                  <button onClick={() => setShowSettingsModal(true)} className="flex items-center justify-center text-slate-400 hover:text-white w-9 h-9 rounded-full hover:bg-slate-800/60 transition-colors active:scale-95" title="إعدادات">
+                    <Settings size={18} strokeWidth={1.5} />
+                  </button>
+                  <button onClick={handleLogout} className="flex items-center justify-center text-slate-400 hover:text-rose-400 w-9 h-9 rounded-full hover:bg-rose-950/20 transition-colors active:scale-95" title="تسجيل الخروج">
+                    <LogOut size={18} strokeWidth={1.5} />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+ 
+       <div id="export-container" className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 ${isExporting ? 'bg-white dark:bg-slate-900 print:bg-white' : ''}`}>
+         {isExporting && (
+           <div className="text-center mb-8 pb-4 border-b border-slate-200 dark:border-slate-700/80">
+             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">الخزينة الذكية - تقرير التسوية</h1>
+             <p className="text-slate-500 dark:text-slate-400 mt-2">تاريخ: {state.date}</p>
+             <p className="text-slate-500 dark:text-slate-400">نوع التقرير: {exportMode === 'detailed' ? 'مفصل' : 'ملخص'}</p>
+           </div>
+         )}
+ 
+         {(!isExporting || exportMode === 'detailed') && (!userProfile || userProfile.role !== 'admin' || currentBranchId) && (
+           <div className="pro-card p-2 px-3 mb-5 flex flex-wrap gap-3 items-center justify-between print:hidden bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 shadow-xs rounded-md">
+             <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+               <div className="flex items-center gap-1.5">
+                 <CalendarDays size={13} className="text-slate-400 dark:text-slate-500" />
+                 <label className="font-bold text-slate-600 dark:text-slate-400 text-xs whitespace-nowrap">التاريخ:</label>
+                 <Input value={state.date} onChange={(e: any) => updateField('date', e.target.value)} className="w-28 text-center font-bold text-xs h-7 py-0.5 px-2" />
+               </div>
+               
+               <div className="w-px h-5 bg-slate-200 dark:bg-slate-700/80 hidden sm:block"></div>
+               
+               <div className="flex items-center gap-1.5">
+                 <Coins size={13} className="text-slate-400 dark:text-slate-500" />
+                 <label className="font-bold text-slate-600 dark:text-slate-400 text-xs whitespace-nowrap">رصيد أول المدة:</label>
+                 <Input type="number" value={state.previousBalance !== undefined ? Math.round(state.previousBalance * 100) / 100 : ''} onChange={(e: any) => updateField('previousBalance', Number(e.target.value))} className="w-24 text-left font-bold text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-xs h-7 py-0.5 px-2" dir="ltr" />
+               </div>
+
+               {userProfile?.role === 'admin' && (
+                 <>
+                   <div className="w-px h-5 bg-slate-200 dark:bg-slate-700/80 hidden md:block"></div>
+                    <div className="flex items-center gap-1.5">
+                      <Building2 size={13} className="text-slate-400 dark:text-slate-500" />
+                      <label className="font-bold text-slate-600 dark:text-slate-400 text-xs whitespace-nowrap">الفرع:</label>
+                      <select value={currentBranchId || ""} 
                         onChange={(e) => {
                           setCurrentBranchId(e.target.value || null);
                           if (e.target.value) {
@@ -5020,110 +5808,161 @@ const handleCopyDailyReport = () => {
                             setHistory([]);
                           }
                         }}
-                        className="bg-white dark:bg-slate-900 print:bg-white/50 border border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300 text-[15px] rounded-[4px] focus:ring-4 focus:ring-brand-500/20/10 focus:border-brand-500 focus:ring-4 focus:ring-blue-100 focus:bg-white dark:bg-slate-900 print:bg-white block w-full px-4 py-2.5 outline-none font-bold hover:bg-white dark:bg-slate-900 print:bg-white transition-all cursor-pointer shadow-sm"
+                        className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs rounded-[4px] px-2 h-7 outline-none font-bold hover:bg-white dark:hover:bg-slate-800 transition-all cursor-pointer shadow-sm min-w-[120px]"
                       >
-                        <option value="">-- اختر الفرع --</option>
+                        <option value="">-- اختر الشركة والفرع --</option>
                         {branches.map(b => (
-                          <option key={b.id} value={b.id}>{b.name}</option>
+                          <option key={b.id} value={b.id}>
+                            {b.companyName ? b.companyName + " - " + b.name : b.name}
+                          </option>
                         ))}
                       </select>
                     </div>
-                  )}
-                  {/* Connection Status Badge */}
-                  <div className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border shadow-sm transition-all ${
-                    isOnline 
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200/60 dark:border-emerald-800/40' 
-                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border-rose-200/60 dark:border-rose-800/40 animate-pulse'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-rose-500 animate-ping'}`}></span>
-                    <span>{isOnline ? 'متصل سحابياً' : 'مزامنة تلقائية دون اتصال'}</span>
-                  </div>
+                  </>
+                )}
+              </div>
 
-                  <div className="hidden md:flex items-center gap-2 text-[15px] text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900 print:bg-white/60 backdrop-blur-sm px-4 py-2.5 rounded-[4px] border border-slate-200 dark:border-slate-700/60 font-medium shadow-sm">
-                    <div className="w-2.5 h-2.5 btn-success rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]"></div>
-                    <span className="font-mono">{user.email?.split('@')[0]}</span>
-                  </div>
-                  <button onClick={() => setShowCalculator(true)} className={`flex items-center justify-center w-10 h-10 rounded-full transition-colors active:scale-95 ${showCalculator ? 'bg-slate-200 dark:bg-slate-700/80 text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800'}`} title="آلة حاسبة">
-                    <Calculator size={20} strokeWidth={1.5} />
-                  </button>
-                  <button onClick={() => setShowSettingsModal(true)} className="flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:text-slate-200 w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800 transition-colors active:scale-95" title="إعدادات">
-                    <Settings size={20} strokeWidth={1.5} />
-                  </button>
-                  <button onClick={handleLogout} className="flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-600 w-10 h-10 rounded-full hover:bg-rose-50 transition-colors active:scale-95" title="تسجيل الخروج">
-                    <LogOut size={20} strokeWidth={1.5} />
-                  </button>
-                  <div className="w-px h-8 bg-slate-200 dark:bg-slate-700/80 mx-1 hidden sm:block"></div>
-                  <button onClick={handleSave} disabled={saving} className={`flex items-center gap-2 px-4 py-2 text-[14px] rounded-full transition-all font-medium disabled:opacity-50 active:scale-95 ${saving ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700'}`}>
-                    {saving ? <Save size={16} className="animate-pulse" strokeWidth={2} /> : <CheckCircle2 size={16} strokeWidth={2} />}
-                    <span className="hidden sm:inline">{saving ? 'جاري الحفظ...' : 'حفظ'}</span>
-                  </button>
-                </>
-              )}
-              <button onClick={() => setShowExportModal(true)} className="flex items-center gap-2 bg-white dark:bg-slate-900 print:bg-white text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-4 py-2 text-[14px] rounded-full hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 transition-all font-medium active:scale-95">
-                <Printer size={16} strokeWidth={2} /> <span className="hidden sm:inline">تصدير</span>
-              </button>
-              <button onClick={handleNewDay} className="flex items-center gap-2 bg-brand-500 text-white border-none hover:bg-blue-700 text-white px-4 py-2 text-[14px] rounded-full hover:bg-slate-800 transition-all font-medium active:scale-95 flex-nowrap shrink-0 max-w-fit">
-                <FilePlus size={16} strokeWidth={2} /> <span className="hidden sm:inline">يوم جديد</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+              <div className="flex items-center gap-1.5 flex-wrap md:justify-end w-full md:w-auto border-t md:border-t-0 pt-2.5 md:pt-0 mt-1.5 md:mt-0 border-slate-100 dark:border-slate-700">
+                <button 
+                  onClick={handleSave} 
+                  disabled={saving} 
+                  className={`flex items-center gap-1 px-3 h-7 text-xs rounded-full transition-all font-bold active:scale-95 shadow-xs ${
+                    saving 
+                      ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40' 
+                      : 'bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-800 text-white'
+                  }`}
+                >
+                  {saving ? <Save size={13} className="animate-pulse" /> : <CheckCircle2 size={13} />}
+                  <span>{saving ? 'جاري الحفظ...' : 'حفظ'}</span>
+                </button>
 
-      <div id="export-container" className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 ${isExporting ? 'bg-white dark:bg-slate-900 print:bg-white' : ''}`}>
-        {isExporting && (
-          <div className="text-center mb-8 pb-4 border-b border-slate-200 dark:border-slate-700/80">
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">الخزينة الذكية - تقرير التسوية</h1>
-            <p className="text-slate-500 dark:text-slate-400 mt-2">تاريخ: {state.date}</p>
-            <p className="text-slate-500 dark:text-slate-400">نوع التقرير: {exportMode === 'detailed' ? 'مفصل' : 'ملخص'}</p>
-          </div>
-        )}
+                <button 
+                  onClick={() => setShowExportModal(true)} 
+                  className="flex items-center gap-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 px-3 h-7 text-xs rounded-full transition-all font-bold active:scale-95 shadow-xs"
+                >
+                  <Printer size={13} /> 
+                  <span>تصدير</span>
+                </button>
 
-        {(!isExporting || exportMode === 'detailed') && (!userProfile || userProfile.role !== 'admin' || currentBranchId) && (
-          <div className="pro-card p-5 mb-8 flex flex-wrap gap-8 items-center print:hidden">
-            <div className="flex items-center gap-3">
-              <label className="font-semibold text-slate-600 dark:text-slate-400">تاريخ اليوم:</label>
-              <Input value={state.date} onChange={(e: any) => updateField('date', e.target.value)} className="w-44 text-center font-bold text-lg" />
+                <button 
+                  onClick={handleNewDay} 
+                  className="flex items-center gap-1 bg-brand-600 hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-800 text-white px-3 h-7 text-xs rounded-full transition-all font-bold active:scale-95 shadow-xs"
+                >
+                  <FilePlus size={13} /> 
+                  <span>يوم جديد</span>
+                </button>
+              </div>
             </div>
-            <div className="w-px h-8 bg-slate-200 dark:bg-slate-700/80 hidden sm:block"></div>
-            <div className="flex items-center gap-3">
-              <label className="font-semibold text-slate-600 dark:text-slate-400">رصيد أول المدة:</label>
-              <Input type="number" value={state.previousBalance !== undefined ? Math.round(state.previousBalance * 100) / 100 : ''} onChange={(e: any) => updateField('previousBalance', Number(e.target.value))} className="w-44 text-left font-bold text-slate-800 dark:text-slate-200 font-bold bg-slate-100 dark:bg-slate-800/80/50 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800/80 border-slate-300 dark:border-slate-600/80 text-lg focus:ring-brand-500/20/20" dir="ltr" />
-            </div>
-          </div>
-        )}
+          )}
 
         <div className={`flex flex-col lg:flex-row gap-8 ${isExporting && exportMode === 'summary' ? 'justify-center' : ''}`}>
           {(!isExporting || exportMode === 'detailed') && (
             <div className="flex-1 min-w-0 print:w-full">
-              {(!isExporting && (!userProfile || userProfile.role !== 'admin' || currentBranchId)) && (
-                <div className="fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 print:bg-white/95 backdrop-blur-2xl border-t border-slate-200 dark:border-slate-700 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] z-[90] flex overflow-x-auto gap-1.5 print:hidden md:relative md:bg-transparent md:backdrop-blur-none md:border-t-0 md:p-0 md:mb-8 md:pb-2 md:gap-2 overscroll-x-contain shadow-md md:shadow-none items-center scrollbar-hide">
-                  {[
-                    { id: 'dashboard', label: 'الرئيسية', icon: Activity },
-                    { id: 'sales', label: 'المبيعات', icon: Receipt },
-                    { id: 'payments', label: 'المدفوعات', icon: ArrowUpRight },
-                    { id: 'pending', label: 'معلقة', icon: AlertCircle },
-                    { id: 'cash', label: 'جرد', icon: Wallet },
-                    { id: 'history', label: 'السجل', icon: CalendarDays },
-                    { id: 'ledger', label: 'التقارير', icon: BarChart3 },
-                    { id: 'archive', label: 'أرشيف', icon: History },
-                    { id: 'analytics', label: 'تحليلات', icon: BarChart3 }
-                  ].map(tab => (
-                    <button
-                      key={tab.id}
-                      onClick={() => setActiveTab(tab.id as any)}
-                      className={`relative flex flex-col md:flex-row items-center justify-center md:gap-2 px-3 py-2 md:px-5 md:py-2.5 rounded-[3px] font-normal transition-colors whitespace-nowrap min-w-[72px] sm:min-w-[80px] md:min-w-0 flex-shrink-0 ${
-                        activeTab === tab.id ? 'text-brand-500 bg-brand-50 shadow-sm border-b-[3px] border-brand-500 rounded-b-none' : 'bg-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800/50'
-                      }`}
-                    >
-                      <span className="relative z-10 flex flex-col md:flex-row items-center gap-1.5 md:gap-2">
-                        <tab.icon size={18} strokeWidth={activeTab === tab.id ? 2.5 : 2} /> 
-                        <span className="text-[11px] md:text-[14px] mt-0.5 md:mt-0">{tab.label}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              {(!isExporting && (!userProfile || userProfile.role !== 'admin' || currentBranchId)) && (() => {
+                const mainNavCategories = [
+                  {
+                    id: 'group_main',
+                    title: 'الرئيسية والجرد',
+                    icon: Activity,
+                    subTabs: [
+                      { id: 'dashboard', label: 'الرئيسية', icon: Activity },
+                      { id: 'cash', label: 'جرد العملات والكاش', icon: Wallet },
+                      { id: 'shift', label: 'إغلاق الوردية', icon: Clock }
+                    ]
+                  },
+                  {
+                    id: 'group_tx',
+                    title: 'المعاملات اليومية',
+                    icon: Receipt,
+                    subTabs: [
+                      { id: 'sales', label: 'المبيعات والـ POS', icon: Receipt },
+                      { id: 'payments', label: 'المدفوعات والمصروفات', icon: ArrowUpRight },
+                      { id: 'bank_deposits', label: 'الإيداعات البنكية', icon: Building2 },
+                      { id: 'pending', label: 'الأموال المعلقة', icon: AlertCircle }
+                    ]
+                  },
+                  {
+                    id: 'group_audit',
+                    title: 'الرقابة والمطابقة',
+                    icon: ShieldAlert,
+                    subTabs: [
+                      { id: 'audit_alerts', label: 'مطابقة العجز والزيادة', icon: ShieldAlert },
+                      { id: 'audit_logs', label: 'سجل التعديلات والأنشطة', icon: History }
+                    ]
+                  },
+                  {
+                    id: 'group_ledger',
+                    title: 'الذمم والحسابات',
+                    icon: UserCheck,
+                    subTabs: [
+                      { id: 'ledger_accounts', label: 'كشف حسابات الذمم والعملاء', icon: UserCheck }
+                    ]
+                  },
+                  {
+                    id: 'group_reports',
+                    title: 'التقارير والتحليلات',
+                    icon: BarChart3,
+                    subTabs: [
+                      { id: 'ledger', label: 'القوائم المالية والختامية', icon: BarChart3 },
+                      { id: 'history', label: 'سجل الأيام السابقة', icon: CalendarDays },
+                      { id: 'multi_analytics', label: 'مقارنة أداء الفروع', icon: Sparkles }
+                    ]
+                  }
+                ];
+
+                const currentGroup = mainNavCategories.find(cat => cat.subTabs.some(st => st.id === activeTab)) || mainNavCategories[0];
+
+                return (
+                  <div className="mb-6 space-y-3 print:hidden">
+                    {/* Primary 5 Clean Group Cards */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 bg-slate-100/80 dark:bg-slate-800/60 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/60">
+                      {mainNavCategories.map(group => {
+                        const isGroupActive = group.id === currentGroup.id;
+                        const GroupIcon = group.icon;
+                        return (
+                          <button
+                            key={group.id}
+                            onClick={() => setActiveTab(group.subTabs[0].id as any)}
+                            className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all text-center ${
+                              isGroupActive 
+                                ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-400 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700' 
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/50'
+                            }`}
+                          >
+                            <GroupIcon size={17} className={isGroupActive ? 'text-brand-600 dark:text-brand-400' : 'text-slate-500'} />
+                            <span>{group.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Secondary Sub-Navigation Pills (if group has multiple subTabs) */}
+                    {currentGroup.subTabs.length > 1 && (
+                      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide pt-1">
+                        <span className="text-xs font-bold text-slate-400 dark:text-slate-500 shrink-0 ml-1">الأقسام:</span>
+                        {currentGroup.subTabs.map(sub => {
+                          const isSubActive = activeTab === sub.id;
+                          const SubIcon = sub.icon;
+                          return (
+                            <button
+                              key={sub.id}
+                              onClick={() => setActiveTab(sub.id as any)}
+                              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 ${
+                                isSubActive
+                                  ? 'bg-brand-600 text-white shadow-sm'
+                                  : 'bg-white dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700/50'
+                              }`}
+                            >
+                              <SubIcon size={15} />
+                              <span>{sub.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="print:block">
                 {userProfile?.role === 'admin' && !currentBranchId && activeTab !== 'admin' && activeTab !== 'settings' ? (
@@ -5143,7 +5982,7 @@ const handleCopyDailyReport = () => {
                             loadBranchData(e.target.value);
                           }
                         }}
-                        className="bg-slate-50 dark:bg-slate-800/50 border-2 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white text-lg rounded-[4px] focus:ring-4 focus:ring-brand-500/20/20 focus:border-brand-500 block w-full sm:w-[400px] px-6 py-4 outline-none font-bold shadow-sm transition-all hover:bg-white dark:bg-slate-900 print:bg-white hover:border-slate-400 cursor-pointer"
+                        className="bg-slate-50 dark:bg-slate-800/50 border-2 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white text-lg rounded-[4px] focus:ring-4 focus:ring-brand-500/20 focus:border-brand-500 block w-full sm:w-[400px] px-6 py-4 outline-none font-bold shadow-sm transition-all hover:bg-white dark:bg-slate-900 print:bg-white hover:border-slate-400 cursor-pointer"
                       >
                         <option value="" disabled>-- الرجاء الضغط لاختيار الفرع --</option>
                         {branches.filter(b => !b.deleted).map(b => (
@@ -5155,182 +5994,304 @@ const handleCopyDailyReport = () => {
                        <button onClick={() => setShowSettingsModal(true)} className="text-rose-500 font-bold mb-4 bg-rose-50 p-4 rounded-[4px] inline-block hover:bg-rose-100 transition-all">لا توجد فروع مضافة في النظام حالياً. اضغط هنا لفتح الإعدادات وإضافة فروع ⚙️</button>
                     )}
                     
-                    <div className="mt-10 pt-8 border-t border-slate-100 dark:border-slate-800">
+                    <div className="mt-10 pt-8 border-t border-slate-100 dark:border-slate-850">
                       <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">أو يمكنك إدارة النظام والنسخ الاحتياطي عبر قائمة الإعدادات العلوية</p>
                     </div>
                   </div>
                 ) : (
                 <>
-                {/* Dashboard Tab */}
-                {activeTab === 'dashboard' && (
-                  <div className="space-y-6 mb-8 print:hidden">
-                    {/* Branded Header */}
-                    <div className="relative overflow-hidden bg-gradient-to-r from-[#0d182a] to-[#15253e] text-white rounded-[4px] p-6 shadow-sm border border-slate-700/30">
-                      <div className="absolute inset-0 bg-grid-white/[0.05]" />
-                      <div className="relative flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                        <div>
-                          <span className="bg-[#00bfa6]/20 text-[#00bfa6] border border-[#00bfa6]/30 text-[11px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider font-poppins">
-                            rezora Cash Manager
+                {activeTab === 'dashboard' && (                  <div className="space-y-6 mb-8 print:hidden">
+                    
+                    {/* 1. Header & Quick Status Strip */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+                      <div className="space-y-1 text-right">
+                        <span className="text-[11px] font-extrabold text-brand-600 dark:text-brand-400 uppercase tracking-widest bg-brand-50 dark:bg-brand-950/40 px-3 py-1 rounded-full">
+                          لوحة القيادة والمراقبة
+                        </span>
+                        <h2 className="text-xl md:text-2xl font-black text-slate-850 dark:text-white pt-1">
+                          ملخص الأداء المالي اليومي وحركة الصندوق
+                        </h2>
+                        <p className="text-xs text-slate-400 dark:text-slate-500 font-bold">
+                          أهلاً بك مجدداً في نظام إدارة النقدية والخزائن الذكي. هنا تجد تحليلاً متكاملاً لتدفقاتك المالية.
+                        </p>
+                      </div>
+                      
+                      {/* Operational Badges Strip */}
+                      <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
+                        <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-850 px-3.5 py-2.5 rounded-xl border border-slate-100 dark:border-slate-800 shrink-0">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+                          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                            الورديات المغلقة: <strong className="font-mono text-[13px] text-slate-900 dark:text-white">{(history || []).length}</strong>
                           </span>
-                          <h2 className="text-xl md:text-2xl font-black mt-2">
-                            لوحة المتابعة والتحكم المالي للخزينة
-                          </h2>
-                          <p className="text-slate-300 text-xs md:text-sm mt-1 max-w-2xl">
-                            أول نظام عربي متخصص لإدارة خزينة المتاجر والسوبر ماركت والمطاعم، مع مطابقة النقد، ونقاط البيع، والمصروفات، والأموال المعلقة، واكتشاف العجز والزيادة في نهاية الوردية.
-                          </p>
                         </div>
-                        <div className="bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-[4px] border border-white/10 self-stretch md:self-auto flex md:flex-col justify-between items-center md:items-end gap-2 text-right">
-                          <span className="text-[11px] text-slate-300 font-bold">تاريخ الوردية الحالية</span>
-                          <span className="font-mono text-lg font-bold">{state.date}</span>
+                        <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-850 px-3.5 py-2.5 rounded-xl border border-slate-100 dark:border-slate-800 shrink-0">
+                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                            الوردية الحالية: <strong className="font-mono text-[13px] text-slate-900 dark:text-white">{state.date}</strong>
+                          </span>
                         </div>
                       </div>
                     </div>
 
-                    {/* KPI Bento Grid */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                      {/* 💰 رصيد اليوم */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
+                    {/* Mobile Condensed summary banner */}
+                    <div className="sm:hidden bg-slate-900 text-white p-4 rounded-2xl shadow-md border border-slate-800 space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 text-xs">
+                        <span className="font-bold text-slate-300">📱 ملخص المؤشرات الماليّة السريع</span>
+                        <button
+                          onClick={() => setShowMobileDetails(!showMobileDetails)}
+                          className="text-brand-300 font-bold bg-brand-500/20 px-3 py-1 rounded-lg border border-brand-500/30 text-[11px] flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <span>{showMobileDetails ? '▲ عرض مختصر' : '▼ عرض كافة الكروت والتفاصيل'}</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/50">
+                          <span className="text-[10px] text-slate-400 font-bold block">الكاش الفعلي</span>
+                          <span className="font-mono text-sm font-black text-emerald-400">{formatNum(currentSummary.actualCash)}</span>
+                        </div>
+                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/50">
+                          <span className="text-[10px] text-slate-400 font-bold block">العجز/الزيادة</span>
+                          <span className={`font-mono text-sm font-black ${currentSummary.difference < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                            {currentSummary.difference > 0 ? `+${formatNum(currentSummary.difference)}` : formatNum(currentSummary.difference)}
+                          </span>
+                        </div>
+                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/50">
+                          <span className="text-[10px] text-slate-400 font-bold block">الصافي</span>
+                          <span className="font-mono text-sm font-black text-blue-400">{formatNum(currentSummary.netSales)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2. Top-Tier Bento Grid: Core Financial Balance Rows */}
+                    <div className={`${showMobileDetails ? 'grid' : 'hidden sm:grid'} grid-cols-1 md:grid-cols-4 gap-4`}>
+                      
+                      {/* 🟢 Card 1: رصيد اليوم الفعلي (العد بالصندوق) */}
+                      <div className="bg-gradient-to-br from-white to-emerald-50/25 dark:from-slate-900 dark:to-emerald-950/20 rounded-2xl p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:shadow-md transition-all duration-300 relative group overflow-hidden">
                         <div className="flex justify-between items-start">
-                          <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">💰 رصيد اليوم الفعلي</span>
-                            <h3 className="text-2xl md:text-3xl font-black text-slate-800 dark:text-white mt-1 font-mono tracking-tight">
-                              {formatNum(currentSummary.actualCash)} <span className="text-xs font-normal text-slate-500">ر.س</span>
-                            </h3>
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950 px-2.5 py-1 rounded-full">
+                              💰 رصيد الخزينة الفعلي (صندوق)
+                            </span>
+                            <div className="pt-2">
+                              <span className="text-3xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                                {formatNum(currentSummary.actualCash)}
+                              </span>
+                              <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mr-1.5">ر.س</span>
+                            </div>
                           </div>
-                          <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-[4px]">
-                            <Wallet size={24} />
+                          <div className="p-3 bg-emerald-500 text-white rounded-xl shadow-lg shadow-emerald-500/10 shrink-0">
+                            <Wallet size={20} />
                           </div>
                         </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>الرصيد الدفتري (المتوقع):</span>
-                          <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">{formatNum(currentSummary.expectedCash)} ر.س</span>
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-4 pt-3 flex justify-between items-center text-xs text-slate-450 dark:text-slate-500 font-bold">
+                          <span>الرصيد الدفتري المتوقع:</span>
+                          <span className="font-mono text-slate-800 dark:text-slate-300">{formatNum(currentSummary.expectedCash)} ر.س</span>
                         </div>
                       </div>
 
-                      {/* 💵 إجمالي المبيعات */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
+                      {/* 🟡/🔴 Card 2: نتيجة المطابقة (العجز أو الزيادة) */}
+                      <div className={`rounded-2xl p-5 shadow-sm border flex flex-col justify-between hover:shadow-md transition-all duration-300 overflow-hidden relative ${
+                        currentSummary.difference === 0 
+                          ? 'bg-gradient-to-br from-white to-emerald-50/20 dark:from-slate-900 dark:to-emerald-950/10 border-slate-200 dark:border-slate-800' 
+                          : currentSummary.difference > 0 
+                          ? 'bg-gradient-to-br from-white to-emerald-50/25 dark:from-slate-900 dark:to-emerald-950/15 border-emerald-500/20' 
+                          : `bg-gradient-to-br from-white to-rose-50/25 dark:from-slate-900 dark:to-rose-950/15 border-rose-500/30 ${
+                              Math.abs(currentSummary.difference) > (state.maxVarianceThreshold || 50) ? 'animate-pulse ring-2 ring-rose-500/15' : ''
+                            }`
+                      }`}>
                         <div className="flex justify-between items-start">
-                          <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">💵 إجمالي المبيعات (الصافي)</span>
-                            <h3 className="text-2xl md:text-3xl font-black text-emerald-600 dark:text-emerald-400 mt-1 font-mono tracking-tight">
-                              {formatNum(currentSummary.netSales)} <span className="text-xs font-normal text-slate-500">ر.س</span>
-                            </h3>
-                          </div>
-                          <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-[4px]">
-                            <TrendingUp size={24} />
-                          </div>
-                        </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>المبيعات: <strong className="font-mono text-slate-700 dark:text-slate-300">{formatNum(currentSummary.totalSales)}</strong></span>
-                          <span>المرتجع: <strong className="font-mono text-rose-600">{formatNum(currentSummary.totalReturns)}</strong></span>
-                        </div>
-                      </div>
-
-                      {/* ⚠️ العجز أو الزيادة */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">⚠️ العجز أو الزيادة</span>
-                            <h3 className={`text-2xl md:text-3xl font-black mt-1 font-mono tracking-tight ${
-                              currentSummary.difference === 0 
-                                ? 'text-emerald-600 dark:text-emerald-400' 
-                                : currentSummary.difference > 0 
-                                ? 'text-amber-600 dark:text-amber-400' 
-                                : 'text-rose-600 dark:text-rose-400'
+                          <div className="space-y-1">
+                            <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full ${
+                              currentSummary.difference === 0
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                : currentSummary.difference > 0
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
                             }`}>
-                              {currentSummary.difference > 0 ? '+' : ''}{formatNum(currentSummary.difference)} <span className="text-xs font-normal text-slate-500">ر.س</span>
-                            </h3>
+                              ⚠️ حالة مطابقة السيولة
+                            </span>
+                            <div className="pt-2">
+                              <span className={`text-3xl font-black font-mono tracking-tight ${
+                                currentSummary.difference === 0 
+                                  ? 'text-emerald-600 dark:text-emerald-400' 
+                                  : currentSummary.difference > 0 
+                                  ? 'text-emerald-600 dark:text-emerald-400' 
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}>
+                                {currentSummary.difference > 0 ? '+' : ''}{formatNum(currentSummary.difference)}
+                              </span>
+                              <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mr-1.5">ر.س</span>
+                            </div>
                           </div>
-                          <div className={`p-2.5 rounded-[4px] ${
+                          <div className={`p-3 rounded-xl text-white shadow-lg shrink-0 ${
                             currentSummary.difference === 0 
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400' 
+                              ? 'bg-emerald-500 shadow-emerald-500/10' 
                               : currentSummary.difference > 0 
-                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400' 
-                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
+                              ? 'bg-emerald-500 shadow-emerald-500/10' 
+                              : 'bg-rose-600 shadow-rose-600/10'
                           }`}>
-                            <AlertCircle size={24} />
+                            <AlertCircle size={20} />
                           </div>
                         </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>حالة التسوية:</span>
-                          <span className={`font-bold ${
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-4 pt-3 flex justify-between items-center text-xs text-slate-450 dark:text-slate-500 font-bold">
+                          <span>الوضعيّة الحالية:</span>
+                          <span className={`font-black ${
                             currentSummary.difference === 0 
-                              ? 'text-emerald-600' 
+                              ? 'text-emerald-600 dark:text-emerald-400' 
                               : currentSummary.difference > 0 
-                              ? 'text-amber-600' 
-                              : 'text-rose-600'
+                              ? 'text-emerald-600 dark:text-emerald-400' 
+                              : 'text-rose-600 dark:text-rose-400'
                           }`}>
-                            {currentSummary.difference === 0 ? 'مطابق ومغلق' : currentSummary.difference > 0 ? 'زيادة نقدية' : 'عجز في النقدية'}
+                            {currentSummary.difference === 0 ? '✓ الخزينة مطابقة' : currentSummary.difference > 0 ? '✓ زيادة نقدية' : '⚠ عجز نقدية'}
                           </span>
                         </div>
                       </div>
 
-                      {/* 🧾 عدد الفواتير */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
+                      {/* 🔵 Card 3: صافي مبيعات اليوم */}
+                      <div className="bg-gradient-to-br from-white to-indigo-50/25 dark:from-slate-900 dark:to-indigo-950/20 rounded-2xl p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:shadow-md transition-all duration-300 relative group overflow-hidden">
                         <div className="flex justify-between items-start">
-                          <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">🧾 عدد الفواتير الإجمالي</span>
-                            <h3 className="text-2xl md:text-3xl font-black text-slate-800 dark:text-white mt-1 font-mono tracking-tight">
-                              {currentSummary.totalInvoices} <span className="text-xs font-normal text-slate-500">فاتورة</span>
-                            </h3>
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-extrabold text-indigo-800 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950 px-2.5 py-1 rounded-full">
+                              📈 صافي المبيعات اليومية
+                            </span>
+                            <div className="pt-2">
+                              <span className="text-3xl font-black text-indigo-600 dark:text-indigo-400 font-mono tracking-tight">
+                                {formatNum(currentSummary.netSales)}
+                              </span>
+                              <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mr-1.5">ر.س</span>
+                            </div>
                           </div>
-                          <div className="p-2.5 bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 rounded-[4px]">
-                            <Receipt size={24} />
+                          <div className="p-3 bg-indigo-600 text-white rounded-xl shadow-lg shadow-indigo-600/10 shrink-0">
+                            <TrendingUp size={20} />
                           </div>
                         </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>متوسط الفاتورة تقديرياً:</span>
-                          <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-4 pt-3 flex justify-between items-center text-xs text-slate-450 dark:text-slate-500 font-bold">
+                          <span>المرجوعات: <strong className="font-mono text-rose-500">{formatNum(currentSummary.totalReturns)}</strong></span>
+                          <span>الكلية: <strong className="font-mono text-slate-700 dark:text-slate-300">{formatNum(currentSummary.totalSales)}</strong></span>
+                        </div>
+                      </div>
+
+                      {/* 🔴 Card 4: إجمالي المصروفات */}
+                      <div className="bg-gradient-to-br from-white to-rose-50/25 dark:from-slate-900 dark:to-rose-950/20 rounded-2xl p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:shadow-md transition-all duration-300 relative group overflow-hidden">
+                        <div className="flex justify-between items-start">
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-extrabold text-rose-800 dark:text-rose-300 bg-rose-100 dark:bg-rose-950 px-2.5 py-1 rounded-full">
+                              💸 إجمالي المصروفات
+                            </span>
+                            <div className="pt-2">
+                              <span className="text-3xl font-black text-rose-600 dark:text-rose-400 font-mono tracking-tight">
+                                {formatNum(currentSummary.totalExpenses)}
+                              </span>
+                              <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mr-1.5">ر.س</span>
+                            </div>
+                          </div>
+                          <div className="p-3 bg-rose-600 text-white rounded-xl shadow-lg shadow-rose-600/10 shrink-0">
+                            <ArrowUpRight size={20} />
+                          </div>
+                        </div>
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-4 pt-3 flex justify-between items-center text-xs text-slate-450 dark:text-slate-500 font-bold">
+                          <span>تشغيلية: <strong className="font-mono">{formatNum(currentSummary.generalExpensesTotal)}</strong></span>
+                          <span>منفصلة: <strong className="font-mono">{formatNum(currentSummary.separatedExpensesTotal)}</strong></span>
+                        </div>
+                      </div>
+
+                    </div>
+
+                    {/* Zero Invoices Financial Auto-Explanation Banner */}
+                    {currentSummary.totalInvoices === 0 && (currentSummary.expectedCash > 0 || Math.abs(currentSummary.difference) > 0) && (
+                      <div className="bg-blue-50 dark:bg-blue-950/40 border-2 border-blue-200 dark:border-blue-800/60 p-4 rounded-2xl flex items-start gap-3 text-blue-900 dark:text-blue-200 shadow-sm">
+                        <AlertCircle className="text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" size={24} />
+                        <div className="text-xs space-y-1">
+                          <div className="font-black text-sm flex items-center gap-1.5">
+                            <span>💡 شرح وتفسير مالي آلي للنظام (0 فاتورة بيع مسجلة اليوم):</span>
+                          </div>
+                          <p className="leading-relaxed font-bold">
+                            الفارق المالي أو العجز الحالي ({formatNum(currentSummary.difference)} ر.س) يرجع إلى وجود عهدة دفتريّة أو رصيد مرحل متوقع ({formatNum(currentSummary.expectedCash)} ر.س) في حين أن عدد الفواتير المسجلة اليوم هو <strong>(0 فاتورة)</strong>. هذا الفارق طبيعي تماماً قبل إدخال حركة الجرد الفعلي للنقدية أو بدء تسجيل مبيعات الوردية.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. Second-Tier Bento Grid: Secondary Metrics Row */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      
+                      {/* 🧾 عدد الفواتير */}
+                      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4.5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <span className="text-slate-400 dark:text-slate-500 text-xs font-bold">🧾 عدد الفواتير والعمليات</span>
+                            <h4 className="text-2xl font-black text-slate-800 dark:text-white mt-1.5 font-mono">
+                              {currentSummary.totalInvoices} <span className="text-xs font-normal text-slate-400">فاتورة</span>
+                            </h4>
+                          </div>
+                          <div className="p-2.5 bg-slate-50 dark:bg-slate-850 text-slate-650 dark:text-slate-300 rounded-xl border border-slate-100 dark:border-slate-800">
+                            <Receipt size={18} />
+                          </div>
+                        </div>
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-3 pt-2.5 flex justify-between items-center text-xs text-slate-450">
+                          <span>متوسط قيمة الفاتورة المبيعية:</span>
+                          <span className="font-mono text-slate-700 dark:text-slate-300 font-extrabold">
                             {currentSummary.totalInvoices > 0 ? formatNum(round2(currentSummary.netSales / currentSummary.totalInvoices)) : '0.00'} ر.س
                           </span>
                         </div>
                       </div>
 
-                      {/* 💳 الشبكات */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
+                      {/* 💳 عمليات الشبكات */}
+                      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4.5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                         <div className="flex justify-between items-start">
                           <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">💳 إجمالي عمليات الشبكات</span>
-                            <h3 className="text-2xl md:text-3xl font-black text-amber-600 dark:text-amber-400 mt-1 font-mono tracking-tight">
-                              {formatNum(currentSummary.totalNetworks)} <span className="text-xs font-normal text-slate-500">ر.س</span>
-                            </h3>
+                            <span className="text-slate-400 dark:text-slate-500 text-xs font-bold">💳 مبيعات البطاقات والشبكة</span>
+                            <h4 className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1.5 font-mono">
+                              {formatNum(currentSummary.totalNetworks)} <span className="text-xs font-normal text-slate-400">ر.س</span>
+                            </h4>
                           </div>
-                          <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-[4px]">
-                            <CreditCard size={24} />
+                          <div className="p-2.5 bg-slate-50 dark:bg-slate-850 text-slate-650 dark:text-slate-300 rounded-xl border border-slate-100 dark:border-slate-800">
+                            <CreditCard size={18} />
                           </div>
                         </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>نسبة مبيعات الشبكة:</span>
-                          <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-3 pt-2.5 flex justify-between items-center text-xs text-slate-450">
+                          <span>نسبة مبيعات الكروت للشبكة:</span>
+                          <span className="font-mono text-slate-700 dark:text-slate-300 font-extrabold">
                             {currentSummary.netSales > 0 ? Math.round((currentSummary.totalNetworks / currentSummary.netSales) * 100) : 0}%
                           </span>
                         </div>
                       </div>
 
-                      {/* 💸 المصروفات */}
-                      <div className="bg-white dark:bg-slate-900 rounded-[4px] p-5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between hover:-translate-y-1 transition-all duration-300">
+                      {/* 🪙 رصيد أول المدة */}
+                      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4.5 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                         <div className="flex justify-between items-start">
                           <div>
-                            <span className="text-slate-500 dark:text-slate-400 text-sm font-bold">💸 إجمالي المصروفات</span>
-                            <h3 className="text-2xl md:text-3xl font-black text-rose-600 dark:text-rose-400 mt-1 font-mono tracking-tight">
-                              {formatNum(currentSummary.totalExpenses)} <span className="text-xs font-normal text-slate-500">ر.س</span>
-                            </h3>
+                            <span className="text-slate-400 dark:text-slate-500 text-xs font-bold">🪙 رصيد أول المدة المرحل</span>
+                            <h4 className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1.5 font-mono">
+                              {formatNum(state.previousBalance)} <span className="text-xs font-normal text-slate-400">ر.س</span>
+                            </h4>
                           </div>
-                          <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-[4px]">
-                            <ArrowUpRight size={24} />
+                          <div className="p-2.5 bg-slate-50 dark:bg-slate-850 text-slate-650 dark:text-slate-300 rounded-xl border border-slate-100 dark:border-slate-800">
+                            <Coins size={18} />
                           </div>
                         </div>
-                        <div className="border-t border-slate-100 dark:border-slate-800/60 mt-4 pt-3 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>التشغيلية العامة: <strong className="font-mono text-slate-700 dark:text-slate-300">{formatNum(currentSummary.generalExpensesTotal)}</strong></span>
-                          <span>المنفصلة للتقارير: <strong className="font-mono text-slate-700 dark:text-slate-300">{formatNum(currentSummary.separatedExpensesTotal)}</strong></span>
+                        <div className="border-t border-slate-100 dark:border-slate-850 mt-3 pt-2.5 flex justify-between items-center text-xs text-slate-450">
+                          <span>الرصيد الافتتاحي المقيد لليوم:</span>
+                          <span className="font-mono text-slate-700 dark:text-slate-300 font-extrabold">
+                            {formatNum(state.previousBalance)} ر.س
+                          </span>
                         </div>
                       </div>
+
                     </div>
 
-                    {/* Additional Branded & Informational Sections */}
+                    {/* 2. Charts & Analytics Section */}
+                    <DashboardCharts 
+                      currentSummary={currentSummary} 
+                      history={history} 
+                      formatNum={formatNum} 
+                    />
+
+                    {/* Points of Sale & Cash Matching Section */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      {/* points of sale list on dashboard */}
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[4px] shadow-sm p-5 flex flex-col">
+                      {/* POS List */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-5 flex flex-col">
                         <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-4 flex items-center gap-2">
                           <Activity size={18} className="text-brand-500" /> ملخص مبيعات نقاط البيع المفتوحة
                         </h4>
@@ -5361,25 +6322,25 @@ const handleCopyDailyReport = () => {
                         </div>
                       </div>
 
-                      {/* Cash matching and Shift info */}
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[4px] shadow-sm p-5 flex flex-col justify-between">
+                      {/* Cash matching info */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-5 flex flex-col justify-between">
                         <div>
                           <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-4 flex items-center gap-2">
                             <Sparkles size={18} className="text-brand-500" /> تحليل مطابقة السيولة النقدية (Cash Matching)
                           </h4>
                           <div className="space-y-4">
-                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-[4px] border border-slate-100 dark:border-slate-800">
+                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800">
                               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed font-normal">
-                                يقوم نظام <strong className="font-bold text-slate-700 dark:text-slate-300">rezora Cash Manager</strong> باحتساب \"الرصيد الفعلي\" بناءً على النقد الفعلي الذي تم جره وتعديله بـالأموال المعلقة، ومطابقته فورياً بالرصيد الدفتري المتوقع في الخزينة بعد إدخال كافة المقبوضات والمدفوعات والمصروفات.
+                                يقوم النظام باحتساب "الرصيد الفعلي" بناءً على النقد الفعلي الذي تم جره وتعديله بالأموال المعلقة، ومطابقته فورياً بالرصيد الدفتري المتوقع في الخزينة بعد إدخال كافة المقبوضات والمدفوعات والمصروفات.
                               </p>
                             </div>
                             
                             <div className="grid grid-cols-2 gap-4 text-center">
-                              <div className="p-3 bg-slate-50 dark:bg-slate-800/20 rounded-[4px] border border-slate-100 dark:border-slate-800">
+                              <div className="p-3 bg-slate-50 dark:bg-slate-800/20 rounded-xl border border-slate-100 dark:border-slate-800">
                                 <span className="text-[11px] text-slate-400 block font-bold">النقد الفعلي الإجمالي</span>
                                 <span className="font-mono text-lg font-black text-slate-800 dark:text-slate-200">{formatNum(currentSummary.physicalCash)} ر.س</span>
                               </div>
-                              <div className="p-3 bg-slate-50 dark:bg-slate-800/20 rounded-[4px] border border-slate-100 dark:border-slate-800">
+                              <div className="p-3 bg-slate-50 dark:bg-slate-800/20 rounded-xl border border-slate-100 dark:border-slate-800">
                                 <span className="text-[11px] text-slate-400 block font-bold">رصيد أول المدة المرحل</span>
                                 <span className="font-mono text-lg font-black text-slate-800 dark:text-slate-200">{formatNum(state.previousBalance)} ر.س</span>
                               </div>
@@ -5390,7 +6351,7 @@ const handleCopyDailyReport = () => {
                         <div className="border-t border-slate-100 dark:border-slate-800 pt-4 mt-4 text-center">
                           <button 
                             onClick={() => setActiveTab('cash')}
-                            className="text-xs bg-brand-50 hover:bg-brand-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-brand-600 dark:text-brand-400 font-bold px-4 py-2 rounded-[4px] inline-flex items-center gap-1.5 transition-colors"
+                            className="text-xs bg-brand-50 hover:bg-brand-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-brand-600 dark:text-brand-400 font-bold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 transition-colors"
                           >
                             <Wallet size={14} /> الانتقال لجرد الخزينة والعد الفعلي
                           </button>
@@ -5410,17 +6371,16 @@ const handleCopyDailyReport = () => {
                     {(state.savedNames?.posData || []).map(name => <option key={name} value={name} />)}
                   </datalist>
                   <div className="p-4 overflow-x-auto">
-                    <table className="w-full text-[15px] text-right">
+                    <table className="w-full text-[15px] text-right border-collapse border border-slate-200 dark:border-slate-700/80">
                       <thead>
-                        <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
-                          <th className="pb-3 font-medium w-[18%]">نقطة البيع</th>
-                          <th className="pb-3 font-medium w-[11%]">إجمالي المبيعات</th>
-                          <th className="pb-3 font-medium w-[11%]">المرتجعات</th>
-                          <th className="pb-3 font-medium w-[11%]">صافي المبيعات</th>
-                          <th className="pb-3 font-medium w-[11%]">عدد الفواتير</th>
-                          <th className="pb-3 font-medium w-[11%]">الشبكات (تخصم)</th>
-                          <th className="pb-3 font-medium w-[11%]">الكاش الفعلي</th>
-                          <th className="pb-3 font-medium w-[16%] print:hidden text-center">إجراءات</th>
+                        <tr className="text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[22%] min-w-[160px]">نقطة البيع</th>
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">إجمالي المبيعات</th>
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">المرتجعات</th>
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">صافي المبيعات</th>
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">الشبكات (تخصم)</th>
+                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">الكاش الفعلي</th>
+                          <th className="py-3 px-3 font-bold text-center border border-slate-200 dark:border-slate-700/80 w-[10%] print:hidden">إجراءات</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -5428,22 +6388,22 @@ const handleCopyDailyReport = () => {
                           const net = pos.sales - pos.returns;
                           const posNetworksTotal = sumNetworks(pos.networks);
                           return (
-                            <tr key={pos.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 relative group">
-                              <td className="py-4 pr-2">
-                                <Input 
+                            <tr key={pos.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/40 dark:hover:bg-slate-800/20 transition-all relative group">
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 min-w-[160px]">
+                                <EditableTextInput 
                                   id={`input-posData-name-${pos.id}`}
                                   value={pos.name} 
                                   list="list-posData"
-                                  onChange={(e: any) => {
+                                  onSave={(val: string) => {
                                     const newData = [...state.posData];
-                                    newData[index].name = e.target.value;
+                                    newData[index].name = val;
                                     updateField('posData', newData);
                                   }} 
                                   onBlur={(e: any) => addSavedName('posData', e.target.value)}
-                                  className="bg-transparent border-transparent shadow-none hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 focus:bg-white dark:bg-slate-900 print:bg-white focus:border-slate-300 dark:border-slate-600 transition-colors rounded-[4px]"
+                                  className="w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5 font-medium"
                                 />
                               </td>
-                              <td className="py-4 px-1">
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
                                 <Input 
                                   id={`input-posData-sales-${pos.id}`}
                                   type="number" 
@@ -5454,10 +6414,10 @@ const handleCopyDailyReport = () => {
                                     updateField('posData', newData);
                                   }} 
                                   dir="ltr" 
-                                  className="text-left bg-transparent border-transparent shadow-none hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 focus:bg-white dark:bg-slate-900 print:bg-white focus:border-slate-300 dark:border-slate-600 transition-colors rounded-[4px]" 
+                                  className="text-left w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5" 
                                 />
                               </td>
-                              <td className="py-4 px-1">
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
                                 <Input 
                                   id={`input-posData-returns-${pos.id}`}
                                   type="number" 
@@ -5468,38 +6428,23 @@ const handleCopyDailyReport = () => {
                                     updateField('posData', newData);
                                   }} 
                                   dir="ltr" 
-                                  className="text-left text-rose-600 bg-transparent border-transparent shadow-none hover:bg-rose-50 focus:bg-white dark:bg-slate-900 print:bg-white focus:border-rose-200 transition-colors rounded-[4px]" 
+                                  className="text-left text-rose-600 w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5" 
                                 />
                               </td>
-                              <td className="py-4 px-2 text-left font-bold text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(net)}</td>
-                              <td className="py-4 px-1">
-                                <Input 
-                                  id={`input-posData-invoiceCount-${pos.id}`}
-                                  type="number" 
-                                  value={pos.invoiceCount !== undefined ? pos.invoiceCount : ''} 
-                                  placeholder="0"
-                                  onChange={(e: any) => {
-                                    const newData = [...state.posData];
-                                    newData[index].invoiceCount = e.target.value === '' ? undefined : Number(e.target.value);
-                                    updateField('posData', newData);
-                                  }} 
-                                  dir="ltr" 
-                                  className="text-left bg-transparent border-transparent shadow-none hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 focus:bg-white dark:bg-slate-900 print:bg-white focus:border-slate-300 dark:border-slate-600 transition-colors rounded-[4px]" 
-                                />
-                              </td>
-                              <td className="py-4 px-1">
+                              <td className="py-2.5 px-3 border border-slate-200 dark:border-slate-800 text-left font-bold text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(net)}</td>
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
                                 <button 
                                   onClick={() => setActiveNetworkPosId(pos.id)}
-                                  className="w-full bg-slate-50 dark:bg-slate-800/50/70 border border-slate-200 dark:border-slate-700/60 rounded-[4px] px-3 py-2 text-left hover:bg-amber-50 hover:border-amber-300 transition-colors text-amber-700 font-medium flex justify-between items-center"
+                                  className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-[4px] px-3 py-1.5 text-left hover:bg-amber-50 hover:border-amber-300 dark:hover:bg-amber-950/20 dark:hover:border-amber-900 transition-colors text-amber-700 dark:text-amber-400 font-semibold flex justify-between items-center"
                                   dir="ltr"
                                 >
                                   <span>{formatNum(posNetworksTotal)}</span>
-                                  <span className="text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-[4px]">
+                                  <span className="text-xs bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded-[4px]">
                                     {pos.networks.length} مبالغ
                                   </span>
                                 </button>
                               </td>
-                              <td className="py-4 px-1">
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
                                 <Input 
                                   id={`input-posData-physicalCash-${pos.id}`}
                                   type="number" 
@@ -5511,10 +6456,10 @@ const handleCopyDailyReport = () => {
                                     updateField('posData', newData);
                                   }} 
                                   dir="ltr" 
-                                  className="text-left font-bold text-slate-800 dark:text-slate-200 font-bold pointer-events-auto bg-transparent border-transparent shadow-none hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 focus:bg-white dark:bg-slate-900 print:bg-white focus:border-slate-300 dark:border-slate-600 transition-colors rounded-[4px] font-mono text-lg tracking-tight" 
+                                  className="text-left font-bold text-slate-800 dark:text-slate-200 pointer-events-auto bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] font-mono text-lg tracking-tight px-3 py-1.5" 
                                 />
                               </td>
-                              <td className="py-4 pl-2 flex justify-center items-center gap-1.5 print:hidden h-full mt-2">
+                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 flex justify-center items-center gap-1.5 print:hidden">
                                 <button 
                                   onClick={() => {
                                     const newData = [...state.posData];
@@ -5522,35 +6467,34 @@ const handleCopyDailyReport = () => {
                                     updateField('posData', newData);
                                   }} 
                                   title="تثبيت النقطة لليوم التالي"
-                                  className={`p-2 rounded-[4px] transition-all ${pos.isPinned ? 'text-slate-900 dark:text-white tracking-tight bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-600 shadow-sm' : 'text-white/70 hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800'}`}
+                                  className={`p-2 rounded-[4px] transition-all ${pos.isPinned ? 'text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                                 >
-                                  <Pin size={18} className={pos.isPinned ? "fill-current" : ""} />
+                                  <Pin size={18} className={pos.isPinned ? "fill-current text-indigo-600" : ""} />
                                 </button>
                                 <button 
                                   onClick={() => updateField('posData', state.posData.filter(p => p.id !== pos.id))} 
-                                  className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 p-2 rounded-[4px] transition-all ml-1" title="إزالة النقطة"
+                                  className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 p-2 rounded-[4px] transition-all" title="إزالة النقطة"
                                 >
                                   <Trash2 size={18} />
                                 </button>
-                                  <div className="flex bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800/80 hover:border-slate-300 dark:border-slate-600 transition-all rounded-[4px] overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
-                                    <button onClick={() => handlePrintPos(pos.id, 'a4')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:text-slate-200 font-bold p-1.5 px-2 text-xs font-bold transition-colors border-l border-slate-200 dark:border-slate-700" title="طباعة A4">A4</button>
-                                    <button onClick={() => handlePrintPos(pos.id, 'thermal')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:text-slate-200 font-bold p-1.5 px-2 text-[11px] font-bold transition-colors flex items-center" title="طباعة إيصال حراري">إيصال</button>
-                                  </div>
+                                <div className="flex bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-[4px] overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
+                                  <button onClick={() => handlePrintPos(pos.id, 'a4')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-xs transition-colors border-l border-slate-200 dark:border-slate-700" title="طباعة A4">A4</button>
+                                  <button onClick={() => handlePrintPos(pos.id, 'thermal')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-[11px] transition-colors flex items-center" title="طباعة إيصال حراري">إيصال</button>
+                                </div>
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-50 dark:bg-slate-800/50 font-bold text-slate-800 dark:text-slate-200">
-                          <td className="py-3 px-2">الإجمالي</td>
-                          <td className="py-3 px-2 text-left" dir="ltr">{formatNum(currentSummary.totalSales)}</td>
-                          <td className="py-3 px-2 text-left text-rose-600" dir="ltr">{formatNum(currentSummary.totalReturns)}</td>
-                          <td className="py-3 px-2 text-left text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(currentSummary.netSales)}</td>
-                          <td className="py-3 px-2 text-left text-slate-700 dark:text-slate-300" dir="ltr">{currentSummary.totalInvoices}</td>
-                          <td className="py-3 px-2 text-left text-amber-600" dir="ltr">{formatNum(currentSummary.totalNetworks)}</td>
-                          <td className="py-3 px-2 text-left text-slate-900 dark:text-white tracking-tight" dir="ltr">{formatNum(state.posData.reduce((acc, p) => acc + (p.physicalCash || 0), 0))}</td>
-                          <td className="print:hidden"></td>
+                        <tr className="bg-slate-50 dark:bg-slate-800/60 font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-700">
+                          <td className="py-3 px-3 border border-slate-200 dark:border-slate-700">الإجمالي</td>
+                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700" dir="ltr">{formatNum(currentSummary.totalSales)}</td>
+                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-rose-600" dir="ltr">{formatNum(currentSummary.totalReturns)}</td>
+                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(currentSummary.netSales)}</td>
+                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-amber-600" dir="ltr">{formatNum(currentSummary.totalNetworks)}</td>
+                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white tracking-tight" dir="ltr">{formatNum(state.posData.reduce((acc, p) => acc + (p.physicalCash || 0), 0))}</td>
+                          <td className="border border-slate-200 dark:border-slate-700 print:hidden"></td>
                         </tr>
                       </tfoot>
                     </table>
@@ -5595,29 +6539,307 @@ const handleCopyDailyReport = () => {
               </div>
               )}
 
-              {/* Cash Count Tab */}
-              { (activeTab === 'cash' || (isExporting && exportMode === 'detailed')) && (<div className="print:block mb-6">
-                <div className="bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700/60 overflow-hidden mb-6 flex flex-col">
-                  <div className="bg-transparent text-slate-800 dark:text-slate-200 px-5 pt-4 pb-2 flex items-center justify-between font-semibold text-[15px]">
-                    <div className="flex items-center gap-2"><Wallet size={20} /> جرد الخزينة (الفئات النقدية)</div>
-                    <div className="bg-white dark:bg-slate-900 print:bg-white/60 px-3 py-1 rounded-[4px]" dir="ltr">{formatNum(currentSummary.physicalDenominations)}</div>
-                  </div>
-                  <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2">
-                    {['500', '200', '100', '50', '20', '10', '5', '1'].map(denom => (
-                      <div key={denom} className="flex items-center gap-4 p-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50 rounded-[4px] transition-colors">
-                        <div className="w-16 font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 text-center py-2 rounded-[4px] border border-slate-200 dark:border-slate-700">{denom}</div>
-                        <div className="text-slate-400">×</div>
-                        <div className="flex-1">
-                          <Input type="number" value={state.cashDenominations[denom]} onChange={(e: any) => setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: Number(e.target.value) } }))} className="text-center" />
+              {/* Cash Count & Cash Manager Tab */}
+              { (activeTab === 'cash' || (isExporting && exportMode === 'detailed')) && (
+                <div className="print:block mb-6 flex flex-col gap-6">
+
+                  {/* Header & Action Toolbar */}
+                  <div className="bg-slate-900 text-white p-6 rounded-xl shadow-md border border-slate-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <div className="bg-indigo-500/20 text-indigo-400 p-2.5 rounded-lg">
+                          <Wallet size={24} />
                         </div>
-                        <div className="text-slate-400">=</div>
-                        <div className="w-24 text-left font-bold text-indigo-600" dir="ltr">{formatNum(Number(denom) * (state.cashDenominations[denom] || 0))}</div>
+                        <div>
+                          <h2 className="text-xl font-bold">إدارة النقدية والجرد الفعلي</h2>
+                          <p className="text-xs text-slate-400 mt-0.5">مطابقة عجز وفائض الخزينة، حاسبة الفئات الآلية، وتوثيق محاضر تسليم الورديات</p>
+                        </div>
                       </div>
-                    ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                      <button
+                        onClick={() => handlePrintCashAudit('a4')}
+                        className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg transition-all shadow-sm active:scale-95"
+                      >
+                        <Printer size={15} /> طباعة محضر الجرد (A4)
+                      </button>
+                      <button
+                        onClick={() => handlePrintCashAudit('thermal')}
+                        className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-4 py-2.5 rounded-lg transition-all border border-slate-700 active:scale-95"
+                      >
+                        <Printer size={15} /> إيصال حراري
+                      </button>
+                      <button
+                        onClick={() => {
+                          setState(prev => ({ ...prev, cashDenominations: { ...defaultDenominations } }));
+                          showToast("تم إعادة ضبط وتفريغ حاسبة الفئات النقدية", "success");
+                        }}
+                        className="flex items-center justify-center gap-1.5 bg-slate-800/80 hover:bg-slate-800 text-rose-400 text-xs font-bold px-3.5 py-2.5 rounded-lg transition-all border border-slate-700 hover:text-rose-300 active:scale-95"
+                        title="تفريغ حاسبة الفئات النقدية"
+                      >
+                        <RotateCcw size={14} /> تفريغ الفئات
+                      </button>
+                    </div>
                   </div>
+
+                  {/* 4 Audit Stat Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* 1. Expected Cash */}
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+                      <div>
+                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">الرصيد الدفتري المتوقع</div>
+                        <div className="text-2xl font-black text-slate-800 dark:text-slate-100 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.expectedCash)}</div>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5">الرصيد المحسوب من الوارد والمنصرف</div>
+                    </div>
+
+                    {/* 2. Actual Physical Cash */}
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-indigo-100 dark:border-indigo-950/40 shadow-xs flex flex-col justify-between">
+                      <div>
+                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">إجمالي الكاش المجلود الفعلي</div>
+                        <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.physicalCash)}</div>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5">الفئات: {formatNum(currentSummary.physicalDenominations)} + الرزم</div>
+                    </div>
+
+                    {/* 3. Net Pending */}
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+                      <div>
+                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">صافي الأموال المعلقة</div>
+                        <div className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.totalPendingOwedToUs - currentSummary.totalPendingOwedByUs)}</div>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5 flex justify-between">
+                        <span>لنا: {formatNum(currentSummary.totalPendingOwedToUs)}</span>
+                        <span>علينا: {formatNum(currentSummary.totalPendingOwedByUs)}</span>
+                      </div>
+                    </div>
+
+                    {/* 4. Variance Status */}
+                    <div className={`p-5 rounded-xl border shadow-xs flex flex-col justify-between ${
+                      currentSummary.difference === 0 
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-300' 
+                        : currentSummary.difference > 0 
+                          ? 'bg-blue-50/70 dark:bg-blue-950/20 border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-300' 
+                          : 'bg-rose-50/70 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-300'
+                    }`}>
+                      <div>
+                        <div className="text-xs font-bold mb-1 opacity-80">نتيجة مطابقة الخزينة</div>
+                        <div className="text-2xl font-black font-mono tracking-tight flex items-center justify-between" dir="ltr">
+                          <span>{currentSummary.difference > 0 ? '+' : ''}{formatNum(currentSummary.difference)}</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-white/90 dark:bg-black/40 shadow-2xs">
+                            {currentSummary.difference === 0 ? '🟢 مطابقة' : currentSummary.difference > 0 ? '🔵 زيادة' : '⚠️ عجز'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-[11px] opacity-85 mt-2 border-t border-current/10 pt-1.5">
+                        {currentSummary.difference === 0 ? 'الرصيد الفعلي يطابق الدفتري تماماً' : currentSummary.difference > 0 ? 'يوجد مبلغ زائد في الخزينة' : 'يرجى مراجعة المصروفات والمبيعات'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2 Column Bento Layout for Better Formatting */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+                    {/* Right Column: Cash Denominations (7 Columns) */}
+                    <div className="lg:col-span-7 flex flex-col gap-6">
+                      
+                      {/* Cash Denominations Calculator */}
+                      <div className="bg-white dark:bg-slate-900 print:bg-white rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+                        <div className="bg-slate-50 dark:bg-slate-800/80 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between font-bold text-[15px]">
+                          <div className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
+                            <Coins size={20} className="text-indigo-600" />
+                            <span>جرد وتفنيد الفئات النقدية (Bills Calculator)</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs text-slate-500 font-semibold hidden sm:inline">إجمالي الفئات:</span>
+                            <div className="bg-indigo-600 text-white font-mono px-3 py-1 rounded-lg text-sm font-bold shadow-xs" dir="ltr">
+                              {formatNum(currentSummary.physicalDenominations)} ر.س
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {['500', '200', '100', '50', '20', '10', '5', '1'].map(denom => {
+                            const count = Number(state.cashDenominations[denom] || 0);
+                            const subtotal = Number(denom) * count;
+                            const pct = currentSummary.physicalDenominations > 0 ? (subtotal / currentSummary.physicalDenominations) * 100 : 0;
+
+                            return (
+                              <div key={denom} className="flex flex-col p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-700/60 hover:border-indigo-300 dark:hover:border-indigo-500/50 transition-all gap-3">
+                                
+                                {/* Top Line: Denom & Subtotal */}
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-400">فئة</span>
+                                    <span className="text-lg font-black text-slate-800 dark:text-slate-100">{denom}</span>
+                                    <span className="text-[10px] font-bold text-slate-400 bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">ر.س</span>
+                                  </div>
+                                  <div className="text-left font-black text-indigo-600 dark:text-indigo-400 font-mono text-base" dir="ltr">
+                                    {formatNum(subtotal)}
+                                  </div>
+                                </div>
+
+                                {/* Count Input */}
+                                <div className="relative">
+                                  <Input 
+                                    type="number" 
+                                    value={state.cashDenominations[denom] || ''} 
+                                    placeholder="0"
+                                    onChange={(e: any) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: val } }));
+                                    }} 
+                                    className="text-center font-bold text-lg h-11 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-indigo-500" 
+                                  />
+                                </div>
+
+                                {/* Fast Adjustment Row */}
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {[-1, 1, 5, 10, 50].map((step) => (
+                                        <button
+                                          key={step}
+                                          type="button"
+                                          onClick={() => {
+                                            const cur = Number(state.cashDenominations[denom] || 0);
+                                            const next = Math.max(0, cur + step);
+                                            setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: next } }));
+                                          }}
+                                          className="px-2 py-1 text-[11px] font-bold rounded bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                                        >
+                                          {step > 0 ? `+${step}` : step}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: 0 } }))}
+                                      className="px-2 py-1 text-[11px] font-bold rounded bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer"
+                                    >
+                                      تصفير
+                                    </button>
+                                  </div>
+
+                                  {/* Visual Weight Bar */}
+                                  <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                                    <div className="bg-indigo-500 h-full rounded-full transition-all duration-300" style={{ width: `${Math.min(100, pct)}%` }} />
+                                  </div>
+                                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono">
+                                    <span>النسبة بالدرج</span>
+                                    <span>{pct.toFixed(0)}%</span>
+                                  </div>
+                                </div>
+
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                    </div>
+
+                    {/* Left Column: Shift details, Custom Cash, Expenses (5 Columns) */}
+                    <div className="lg:col-span-5 flex flex-col gap-6">
+
+                      {/* Shift & Handover Info Section */}
+                      <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
+                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-4 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2">
+                          <UserCheck size={18} className="text-indigo-600" />
+                          <span>بيانات الوردية وتوثيق محضر التسليم</span>
+                        </h3>
+                        <div className="flex flex-col gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-500 mb-1">اسم / رقم الوردية</label>
+                              <input
+                                type="text"
+                                value={shiftInfo.shiftName}
+                                onChange={(e) => setShiftInfo(prev => ({ ...prev, shiftName: e.target.value }))}
+                                placeholder="مثال: الوردية الصباحية"
+                                className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-slate-500 mb-1">أمين الخزينة المسلّم</label>
+                              <input
+                                type="text"
+                                value={shiftInfo.cashierName}
+                                onChange={(e) => setShiftInfo(prev => ({ ...prev, cashierName: e.target.value }))}
+                                placeholder="اسم الموظف المسلّم"
+                                className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-slate-500 mb-1">المستلّم / المشرف</label>
+                            <input
+                              type="text"
+                              value={shiftInfo.receiverName}
+                              onChange={(e) => setShiftInfo(prev => ({ ...prev, receiverName: e.target.value }))}
+                              placeholder="اسم المستلم أو المشرف المسؤول"
+                              className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-slate-500 mb-1">تفسير العجز / الفائض وملاحظات الجرد</label>
+                            <textarea
+                              rows={3}
+                              value={shiftInfo.varianceNotes}
+                              onChange={(e) => setShiftInfo(prev => ({ ...prev, varianceNotes: e.target.value }))}
+                              placeholder="اكتب أي ملاحظات خاصة بالجرد الفعلي أو دواع الفوارق..."
+                              className="w-full text-xs font-semibold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none resize-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Custom Cash Bundles */}
+                      <div className="bg-white dark:bg-slate-900 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs">
+                        {renderTable('مبالغ نقدية مجمعة (رزم / عُهَد معدودة مسبقاً)', 'customCashAmounts', Layers, '')}
+                      </div>
+
+                      {/* Expenses Breakdown Visualizer */}
+                      {(state.expenses || []).length > 0 && (
+                        <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
+                          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <TrendingUp size={18} className="text-rose-500" />
+                            <span>توزيع المصروفات والعهدة النثرية</span>
+                          </h3>
+                          <div className="flex flex-col gap-3">
+                            {Object.entries(
+                              (state.expenses || []).reduce((acc: any, item: any) => {
+                                const cat = item.name || 'مصروف عام';
+                                acc[cat] = (acc[cat] || 0) + (Number(item.amount) || 0);
+                                return acc;
+                              }, {})
+                            ).map(([category, amount]: [string, any]) => {
+                              const pct = currentSummary.totalExpenses > 0 ? (amount / currentSummary.totalExpenses) * 100 : 0;
+                              return (
+                                <div key={category} className="bg-slate-50 dark:bg-slate-800/30 p-3 rounded-lg border border-slate-200/80 dark:border-slate-800">
+                                  <div className="flex justify-between items-center text-xs font-bold mb-1.5">
+                                    <span className="text-slate-700 dark:text-slate-300">{category}</span>
+                                    <span className="text-rose-600 dark:text-rose-400 font-mono" dir="ltr">{formatNum(amount)} ر.س</span>
+                                  </div>
+                                  <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
+                                    <div className="bg-rose-500 h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(100, pct)}%` }} />
+                                  </div>
+                                  <div className="flex justify-between text-[10px] text-slate-400 font-mono mt-1" dir="ltr">
+                                    <span>{pct.toFixed(1)}% من المصاريف</span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    </div>
+
+                  </div>
+
                 </div>
-                {renderTable('مبالغ نقدية مجمعة (رزم أو مبالغ معدودة مسبقاً)', 'customCashAmounts', Layers, '')}
-              </div>
               )}
 
               {/* History Tab */}
@@ -6327,65 +7549,138 @@ const handleCopyDailyReport = () => {
                   </div>
                 );
               })()}
-              {/* Archive Tab */}
-              { (activeTab === 'archive' && !isExporting) && (<div className="print:block">
-                <div className="bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700/60 overflow-hidden mb-6 flex flex-col">
-                  <div className="bg-transparent text-slate-800 dark:text-slate-200 p-4 flex items-center gap-2 font-bold border-b border-slate-100 dark:border-slate-800">
-                    <History size={20} /> أرشيف الأموال المعلقة (المسددة)
+              {/* Shift Management Tab */}
+              {activeTab === 'shift' && !isExporting && (
+                <div className="space-y-6 mb-8">
+                  <div className="bg-white dark:bg-slate-900 rounded-[4px] p-6 shadow-sm border border-slate-200 dark:border-slate-800">
+                    <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2">
+                      <Clock className="text-brand-500" size={24} />
+                      إدارة وردية الكاشير وإغلاق الخزينة (Shift Management)
+                    </h2>
+                    <p className="text-slate-600 dark:text-slate-400 text-sm mb-6">
+                      قم بتثبيت عهدة بداية الوردية، وتعيين أسماء المستلمين، وإصدار تقرير الإغلاق الحراري الفوري للمطابقة النقدية.
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-[4px] border border-slate-200 dark:border-slate-700">
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">
+                          رصيد عهدة بداية الوردية (Opening Cash)
+                        </label>
+                        <div className="flex gap-3">
+                          <input
+                            type="number"
+                            value={state.openingCash || 0}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setState(prev => ({ ...prev, openingCash: val }));
+                              logAuditEvent('تحديث عهدة بداية الوردية', 'الورديات', `تعديل عهدة البداية إلى ${val} ر.س`);
+                            }}
+                            className="flex-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-[4px] px-4 py-2.5 text-lg font-bold font-mono focus:ring-2 focus:ring-brand-500 text-slate-900 dark:text-white"
+                          />
+                          <span className="flex items-center text-sm font-bold text-slate-500">ر.س</span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-2">المبلغ النقدي المتاح في الخزينة قبل بدء بيع الوردية.</p>
+                      </div>
+
+                      <div className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-[4px] border border-slate-200 dark:border-slate-700 flex flex-col justify-between">
+                        <div>
+                          <span className="text-sm font-bold text-slate-700 dark:text-slate-300">محضر تسليم وإغلاق الوردية</span>
+                          <p className="text-xs text-slate-500 mt-1">إدخال بيانات الكاشير والمستلم وطباعة محضر الفروقات والإيصال الحراري.</p>
+                        </div>
+                        <button
+                          onClick={() => setShowShiftModal(true)}
+                          className="mt-4 bg-brand-600 hover:bg-brand-700 text-white font-bold px-6 py-3 rounded-[4px] flex items-center justify-center gap-2 shadow-sm transition-all"
+                        >
+                          <Clock size={18} /> فتح نافذة إغلاق الوردية والحصول على التقرير
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="p-4 overflow-x-auto">
-                    <table className="w-full text-[15px] text-right">
-                      <thead>
-                        <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
-                          <th className="pb-3 font-medium">تاريخ التسوية</th>
-                          <th className="pb-3 font-medium">البيان</th>
-                          <th className="pb-3 font-medium">النوع</th>
-                          <th className="pb-3 font-medium">المبلغ</th>
-                          <th className="pb-3 font-medium print:hidden">إجراء</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(state.archivedPendingFunds || []).map(item => (
-                          <tr key={item.id} className="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-800/50">
-                            <td className="py-3">{item.dateSettled}</td>
-                            <td className="py-3 font-medium">{item.name}</td>
-                            <td className="py-3">
-                              {item.type === 'toUs' ? 
-                                <span className="text-amber-700 bg-amber-50 px-2 py-1 rounded-md text-xs font-bold border border-amber-200">لنا</span> : 
-                                <span className="text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded-md text-xs font-bold border border-slate-200 dark:border-slate-700">علينا</span>}
-                            </td>
-                            <td className="py-3 font-bold" dir="ltr">{formatNum(item.amount)}</td>
-                            <td className="py-3 print:hidden">
-                              <button onClick={() => {
-                                setConfirmDialog({
-                                  message: 'حذف نهائي من الأرشيف؟',
-                                  onConfirm: () => {
-                                    setState(prev => ({...prev, archivedPendingFunds: (prev.archivedPendingFunds || []).filter(t => t.id !== item.id)}));
-                                    showToast('تم الحذف من الأرشيف', 'success');
-                                  }
-                                });
-                              }} className="text-red-400 hover:text-red-600 p-2 hover:bg-red-50 rounded-[4px] transition-colors">
-                                <Trash2 size={16}/>
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                        {((state.archivedPendingFunds) || []).length === 0 && (
-                          <tr>
-                            <td colSpan={5}>
-                              <div className="flex flex-col items-center justify-center py-12 text-slate-400 bg-slate-50 dark:bg-slate-800/50/50 rounded-[4px] my-4 border border-dashed border-slate-200 dark:border-slate-700">
-                                <History size={48} className="opacity-20 mb-3" />
-                                <p className="font-bold text-lg text-slate-500 dark:text-slate-400">الأرشيف فارغ حالياً</p>
-                                <p className="text-[15px] text-slate-400 mt-1">تظهر هنا الأموال المعلقة بعد تسويتها</p>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-[4px] border border-slate-200 dark:border-slate-800">
+                      <span className="text-xs font-bold text-slate-500">عهدة بداية الوردية</span>
+                      <h3 className="text-2xl font-black text-slate-800 dark:text-white font-mono mt-1">{formatNum(state.openingCash || 0)} <span className="text-xs">ر.س</span></h3>
+                    </div>
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-[4px] border border-slate-200 dark:border-slate-800">
+                      <span className="text-xs font-bold text-slate-500">الرصيد الدفتري المتوقع بالخزينة</span>
+                      <h3 className="text-2xl font-black text-blue-600 dark:text-blue-400 font-mono mt-1">{formatNum(currentSummary.expectedCash)} <span className="text-xs">ر.س</span></h3>
+                    </div>
+                    <div className="bg-white dark:bg-slate-900 p-5 rounded-[4px] border border-slate-200 dark:border-slate-800">
+                      <span className="text-xs font-bold text-slate-500">العد الفعلي الحقيقي</span>
+                      <h3 className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono mt-1">{formatNum(currentSummary.actualCash)} <span className="text-xs">ر.س</span></h3>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {/* Bank Deposits Tab */}
+              {activeTab === 'bank_deposits' && !isExporting && (
+                <div className="mb-8">
+                  <BankDepositsTracker
+                    cashDeposits={state.cashDeposits || []}
+                    onAddDeposit={handleAddBankDeposit}
+                    onUpdateDeposit={handleUpdateBankDeposit}
+                    onDeleteDeposit={handleDeleteBankDeposit}
+                    formatNum={formatNum}
+                  />
+                </div>
+              )}
+
+              {/* Audit & Discrepancy Alerts Tab */}
+              {activeTab === 'audit_alerts' && !isExporting && (
+                <div className="mb-8">
+                  <DiscrepancyAuditView
+                    posData={state.posData || []}
+                    expectedCash={currentSummary.expectedCash}
+                    physicalCash={currentSummary.physicalCash}
+                    difference={currentSummary.difference}
+                    openingCash={state.openingCash || 0}
+                    previousBalance={state.previousBalance || 0}
+                    maxVarianceThreshold={state.maxVarianceThreshold || 50}
+                    onUpdateThreshold={(val) => {
+                      setState(prev => ({ ...prev, maxVarianceThreshold: val }));
+                      logAuditEvent('تحديث حد العجز المسموح', 'مطابقة العجز', `تعديل الحد المسموح به إلى ${val} ر.س`);
+                    }}
+                    onPrintAudit={(format) => handlePrintCashAudit(format)}
+                    formatNum={formatNum}
+                  />
+                </div>
+              )}
+
+              {/* Ledger Accounts Manager Tab */}
+              {activeTab === 'ledger_accounts' && !isExporting && (
+                <div className="mb-8">
+                  <LedgerAccountsManager
+                    accounts={state.ledgerAccounts || []}
+                    onAddAccount={handleAddLedgerAccount}
+                    onAddEntry={handleAddLedgerEntry}
+                    onDeleteEntry={handleDeleteLedgerEntry}
+                    onDeleteAccount={handleDeleteLedgerAccount}
+                    formatNum={formatNum}
+                  />
+                </div>
+              )}
+
+              {/* Multi-Branch Analytics Tab */}
+              {activeTab === 'multi_analytics' && !isExporting && (
+                <div className="mb-8">
+                  <MultiBranchAnalytics
+                    branches={branches}
+                    currentBranchId={currentBranchId}
+                    history={history}
+                    formatNum={formatNum}
+                  />
+                </div>
+              )}
+
+              {/* Audit Logs Tab */}
+              {activeTab === 'audit_logs' && !isExporting && (
+                <div className="mb-8">
+                  <AuditLogViewer
+                    logs={state.auditLogs || []}
+                  />
+                </div>
               )}
               
               {/* Analytics Tab */}
@@ -6566,11 +7861,19 @@ const handleCopyDailyReport = () => {
       </AnimatePresence>
       
 
-            <SettingsModalComponent
+      <SettingsModalComponent
         show={showSettingsModal}
         onClose={() => setShowSettingsModal(false)}
         companyName={companyName}
         setCompanyName={setCompanyName}
+        appLogoUrl={appLogoUrl}
+        setAppLogoUrl={setAppLogoUrl}
+        faviconLogoUrl={faviconLogoUrl}
+        setFaviconLogoUrl={setFaviconLogoUrl}
+        pwaLogoUrl={pwaLogoUrl}
+        setPwaLogoUrl={setPwaLogoUrl}
+        printLogoUrl={printLogoUrl}
+        setPrintLogoUrl={setPrintLogoUrl}
         theme={theme}
         setTheme={setTheme}
         uiScale={uiScale}
@@ -6589,6 +7892,8 @@ const handleCopyDailyReport = () => {
         savedNames={state.savedNames}
         addSavedName={addSavedName}
         removeSavedName={removeSavedName}
+        handleSaveCompanySettings={handleSaveCompanySettingsToDb}
+        isSavingSettings={isSavingSettings}
       />
 
       {/* Toast Notification */}
@@ -6698,25 +8003,36 @@ const handleCopyDailyReport = () => {
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
               <h3 className="font-bold text-slate-800 dark:text-slate-200 text-lg flex items-center gap-2">
                 <Plus className="text-slate-900 dark:text-white tracking-tight" size={20} />
-                إضافة فرع جديد
+                إضافة شركة / فرع جديد
               </h3>
-              <button disabled={loading} onClick={() => setShowAddBranchModal(false)} className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-[4px] transition-colors flex items-center gap-1 text-[15px] font-bold"><ArrowRight size={18} /> رجوع</button>
+              <button disabled={loading} onClick={() => { setShowAddBranchModal(false); setNewBranchName(''); setNewBranchCompany(''); }} className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-[4px] transition-colors flex items-center gap-1 text-[15px] font-bold"><ArrowRight size={18} /> رجوع</button>
             </div>
-            <form onSubmit={handleAddBranchSubmit} className="p-6">
-              <div className="mb-4">
-                <label className="block text-[15px] font-bold text-slate-700 dark:text-slate-300 mb-2">اسم الفرع</label>
+            <form onSubmit={handleAddBranchSubmit} className="p-6 flex flex-col gap-4">
+              <div>
+                <label className="block text-[14px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">اسم الشركة</label>
                 <input
                   type="text"
                   required
-                  placeholder="مثال: فرع المدينة"
+                  placeholder="مثال: شركة الأمل المحدودة"
+                  value={newBranchCompany}
+                  onChange={(e) => setNewBranchCompany(e.target.value)}
+                  className="w-full border border-slate-300 dark:border-slate-600 rounded-[4px] px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-transparent transition-all"
+                />
+              </div>
+              <div>
+                <label className="block text-[14px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">اسم الفرع / الجهاز</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="مثال: فرع المدينة أو جهاز رقم 1"
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
-                  className="w-full border border-slate-300 dark:border-slate-600 rounded-[4px] px-4 py-3 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-transparent transition-all"
+                  className="w-full border border-slate-300 dark:border-slate-600 rounded-[4px] px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-transparent transition-all"
                 />
               </div>
               <button
                 type="submit"
-                disabled={loading || !newBranchName.trim()}
+                disabled={loading || !newBranchName.trim() || !newBranchCompany.trim()}
                 className="w-full bg-brand-500 text-white border-none hover:bg-blue-700 outline-none text-white font-bold py-3 px-4 rounded-[4px] hover:bg-slate-800 transition-all shadow-sm shadow-black/10 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-95"
               >
                 {loading ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <CheckCircle2 size={20} />}
@@ -6827,7 +8143,33 @@ const handleCopyDailyReport = () => {
       {printView === 'pos_thermal' && activePrintPosId && state.posData.find(p => p.id === activePrintPosId) && (
         <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === activePrintPosId)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} />
       )}
+      {printView === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="a4" />}
+      {printView === 'cash_audit_thermal' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} />}
       
+      {showShiftModal && (
+        <ShiftManagementModal
+          show={showShiftModal}
+          onClose={() => setShowShiftModal(false)}
+          openingCash={state.openingCash || 0}
+          onUpdateOpeningCash={(val) => {
+            setState(prev => ({ ...prev, openingCash: val }));
+            logAuditEvent('تحديث عهدة البداية', 'الورديات', `تعديل عهدة البداية إلى ${val} ر.س`);
+          }}
+          shiftInfo={shiftInfo}
+          onUpdateShiftInfo={(info) => setShiftInfo(prev => ({ ...prev, ...info }))}
+          onExecuteHandover={() => {
+            logAuditEvent('إغلاق الوردية', 'الورديات', `تسليم الوردية بواسطة ${shiftInfo.cashierName || 'أمين الخزينة'} إلى ${shiftInfo.receiverName || 'المستلّم'}`);
+            setShowShiftModal(false);
+            setPrintView('cash_audit_thermal');
+            setTimeout(() => window.print(), 300);
+          }}
+          expectedCash={currentSummary.expectedCash}
+          physicalCash={currentSummary.physicalCash}
+          difference={currentSummary.difference}
+          formatNum={formatNum}
+        />
+      )}
+
       {showCalculator && <CalculatorWidget onClose={() => setShowCalculator(false)} />}
       
       {pdfCaptureView !== 'none' && (
@@ -6897,6 +8239,7 @@ const handleCopyDailyReport = () => {
                   {thermalPreviewData.type === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
                   {thermalPreviewData.type === 'history' && <DailyPrintView companyName={companyName} state={thermalPreviewData.snap.state} summary={thermalPreviewData.snap.summary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
                   {thermalPreviewData.type === 'pos' && <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === thermalPreviewData.id)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
+                  {thermalPreviewData.type === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
                 </div>
                 {/* Margin overlays */}
                 <div className="absolute inset-y-0 right-0 border-l-2 border-dashed border-slate-300 dark:border-slate-600/60 bg-slate-100 dark:bg-slate-800/50 pointer-events-none flex items-center justify-center transition-all" style={{ width: thermalMargins.right }}><span className="-rotate-90 text-[10px] text-slate-900 dark:text-white font-bold mix-blend-multiply opacity-50 whitespace-nowrap">{thermalMargins.right}px</span></div>
@@ -6939,6 +8282,9 @@ const handleCopyDailyReport = () => {
                     setActivePrintPosId(thermalPreviewData.id!);
                     setPrintView('pos_thermal');
                     v = 'pos_thermal';
+                  } else if (thermalPreviewData.type === 'cash_audit') {
+                    setPrintView('cash_audit_thermal');
+                    v = 'cash_audit_thermal';
                   }
                   setThermalPreviewData(null);
                   setIsExporting(true);
@@ -6959,6 +8305,16 @@ const handleCopyDailyReport = () => {
 
       
       
+
+      {/* 6. Floating Action Button (FAB) */}
+      <button
+        onClick={() => setShowShiftModal(true)}
+        className="fixed bottom-6 left-6 z-50 flex items-center gap-2.5 bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white px-5 py-3.5 rounded-full shadow-2xl hover:scale-105 active:scale-95 transition-all font-bold cursor-pointer ring-4 ring-brand-500/20 text-sm print:hidden"
+        title="إغلاق أو بدء وردية جديدة"
+      >
+        <Plus size={20} className="stroke-[3]" />
+        <span>+ بدء وردية جديدة</span>
+      </button>
 
       {/* Signature */}
       <div className="py-6 text-center text-slate-400 text-xs font-medium print:hidden">
