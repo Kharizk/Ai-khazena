@@ -23,7 +23,10 @@ import { DashboardCharts } from './components/DashboardCharts';
 import { MultiBranchAnalytics } from './components/MultiBranchAnalytics';
 import { LedgerAccountsManager, LedgerAccount } from './components/LedgerAccountsManager';
 import { AuditLogViewer, AuditLogEntry } from './components/AuditLogViewer';
+import { VouchersManager } from './components/VouchersManager';
 import { Clock, ShieldAlert, Building2, Coins } from 'lucide-react';
+import { CashManager } from './components/CashManager';
+import { GoodsReceiptManager, GoodsReceipt } from './components/GoodsReceiptManager';
 
 const safeLocalStorage = {
   getItem: (key: string) => { try { return window.localStorage.getItem(key); } catch(e) { return null; } },
@@ -113,6 +116,7 @@ type AppState = {
   }[];
   auditLogs?: AuditLogEntry[];
   ledgerAccounts?: LedgerAccount[];
+  goodsReceipts?: GoodsReceipt[];
 };
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -157,7 +161,8 @@ const getInitialState = (): AppState => ({
   historicalMonths: [],
   historicalSales: [],
   auditLogs: [],
-  ledgerAccounts: []
+  ledgerAccounts: [],
+  goodsReceipts: []
 });
 
 const round2 = (num: number) => Math.round(num * 100) / 100;
@@ -220,8 +225,8 @@ type DailySnapshot = {
 
 const formatNum = (num: number) => num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = false, id, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
-  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
+const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = false, id, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false, printLogoUrl, appLogoUrl, showPrintLogo = true }: any) => {
+  const printLogo = showPrintLogo ? (printLogoUrl || appLogoUrl || '') : '';
   if (printFormat === 'thermal') {
     return (
       <div id={id} dir="rtl" className={`${isPreviewMode ? 'flex flex-col bg-white dark:bg-slate-900 print:bg-white' : 'hidden print:flex print:flex-col print:bg-white dark:bg-slate-900 print:bg-white'} rtl text-black dark:text-white print:text-black font-sans box-border ${isPreviewMode && 'rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700'}`} style={{ width: '100%', margin: 0, padding: `${thermalMargins.top}px ${thermalMargins.left}px 10px ${thermalMargins.right}px`, fontSize: '20px', lineHeight: '1.6' }}>
@@ -421,8 +426,8 @@ const DailyPrintView = ({ companyName, state, summary, formatNum, isPdfMode = fa
   );
 };
 
-const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
-  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
+const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false, printLogoUrl, appLogoUrl, showPrintLogo = true }: any) => {
+  const printLogo = showPrintLogo ? (printLogoUrl || appLogoUrl || '') : '';
   const net = pos.sales - pos.returns;
   const networksTotal = pos.networks.reduce((a: number, b: any) => a + (typeof b === 'number' ? b : b.amount || 0), 0);
   const diff = (pos.physicalCash !== undefined ? pos.physicalCash : 0) - (net - networksTotal);
@@ -447,8 +452,12 @@ const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat 
             <h2 style={{ fontSize: '18px', fontWeight: '900', margin: '0', letterSpacing: '0.5px' }}>{companyName || 'مؤسستنا التجارية'}</h2>
           </div>
           <div style={{ borderBottom: '1px double #000', margin: '4px auto 8px auto', width: '80%' }}></div>
-          <h1 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 6px 0', background: '#000', color: '#fff', padding: '3px 8px', display: 'inline-block', borderRadius: '2px' }}>تسوية {pos.name || 'وردية البيع'}</h1>
+          <h1 style={{ fontSize: '15px', fontWeight: '900', margin: '0 0 6px 0', border: '1.5px solid #000', color: '#000', padding: '4px 12px', display: 'inline-block', borderRadius: '4px', backgroundColor: '#fff' }}>تسوية: {pos.name || 'وردية البيع'}</h1>
           <div style={{ fontSize: '12px', color: '#333', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>اسم نقطة البيع:</span>
+              <span style={{ fontWeight: '900', color: '#000' }}>{pos.name || 'غير محدد'}</span>
+            </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>التاريخ:</span>
               <span style={{ fontWeight: 'bold' }}>{date || summary?.date || new Date().toLocaleDateString('en-GB')}</span>
@@ -659,8 +668,8 @@ const PosPrintView = ({ companyName, pos, summary, formatNum, date, printFormat 
   );
 };
 
-const CashAuditPrintView = ({ companyName, state, summary, formatNum, shiftInfo, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false }: any) => {
-  const printLogo = safeLocalStorage.getItem('smart_safe_print_logo') || safeLocalStorage.getItem('smart_safe_app_logo') || '';
+const CashAuditPrintView = ({ companyName, state, summary, formatNum, shiftInfo, printFormat = 'a4', thermalMargins = { right: 24, left: 24, top: 0 }, isPreviewMode = false, printLogoUrl, appLogoUrl, showPrintLogo = true }: any) => {
+  const printLogo = showPrintLogo ? (printLogoUrl || appLogoUrl || '') : '';
   if (printFormat === 'thermal') {
     return (
       <div 
@@ -864,12 +873,18 @@ const CashAuditPrintView = ({ companyName, state, summary, formatNum, shiftInfo,
   );
 };
 
-const ComprehensivePrintView = ({ companyName, state, summary, formatNum }: any) => {
+const ComprehensivePrintView = ({ companyName, state, summary, formatNum, printLogoUrl, appLogoUrl, showPrintLogo = true }: any) => {
+  const printLogo = showPrintLogo ? (printLogoUrl || appLogoUrl || '') : '';
   return (
     <div dir="rtl" className="hidden print:block rtl w-full min-h-screen bg-white dark:bg-slate-900 print:bg-white text-black font-sans p-8 box-border print:!m-0">
       <div className="flex justify-between items-start mb-4 pb-3 border-b-4 border-double border-gray-400">
-        <div className="flex-1 text-right">
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+        <div className="flex-1 text-right flex items-center gap-3">
+          {printLogo && (
+            <img src={printLogo} alt="Logo" className="h-10 w-auto object-contain shrink-0" referrerPolicy="no-referrer" />
+          )}
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+          </div>
         </div>
         <div className="flex-[2] text-center">
           <h1 className="text-2xl font-black text-slate-900 dark:text-white print:text-black border-2 border-slate-900 dark:border-white print:border-slate-800 inline-block px-4 py-1.5 rounded-[4px] shadow-[2px_2px_0_0_rgba(17,24,39,1)] dark:shadow-[2px_2px_0_0_rgba(255,255,255,1)] print:shadow-[2px_2px_0_0_rgba(17,24,39,1)]">ملخص الخزينة اليومي</h1>
@@ -999,7 +1014,8 @@ const ComprehensivePrintView = ({ companyName, state, summary, formatNum }: any)
     </div>
   );
 };
-const PendingPrintView = ({ companyName, pendingOwedToUs, pendingOwedByUs, formatNum, isPdfMode = false, id }: any) => {
+const PendingPrintView = ({ companyName, pendingOwedToUs, pendingOwedByUs, formatNum, isPdfMode = false, id, printLogoUrl, appLogoUrl, showPrintLogo = true }: any) => {
+  const printLogo = showPrintLogo ? (printLogoUrl || appLogoUrl || '') : '';
   const sumOwedToUs = pendingOwedToUs.reduce((a: number, b: any) => a + b.amount, 0);
   const sumOwedByUs = pendingOwedByUs.reduce((a: number, b: any) => a + b.amount, 0);
 
@@ -1008,8 +1024,13 @@ const PendingPrintView = ({ companyName, pendingOwedToUs, pendingOwedByUs, forma
       
       {/* Header aligned perfectly */}
       <div className="flex justify-between items-start mb-4 pb-3 border-b-4 border-double border-gray-400">
-        <div className="flex-[1.5] text-right">
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+        <div className="flex-[1.5] text-right flex items-center gap-3">
+          {printLogo && (
+            <img src={printLogo} alt="Logo" className="h-10 w-auto object-contain shrink-0" referrerPolicy="no-referrer" />
+          )}
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white print:text-black">{companyName}</h2>
+          </div>
         </div>
         <div className="flex-[2] text-center">
           <h1 className="text-2xl font-black text-slate-900 dark:text-white print:text-black border-2 border-slate-900 dark:border-white print:border-slate-800 inline-block px-5 py-1.5 rounded-[4px] shadow-[2px_2px_0_0_rgba(17,24,39,1)] dark:shadow-[2px_2px_0_0_rgba(255,255,255,1)] print:shadow-[2px_2px_0_0_rgba(17,24,39,1)]">تقرير الأموال المعلقة</h1>
@@ -3164,8 +3185,9 @@ export default function App() {
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   
   const [history, setHistory] = useState<DailySnapshot[]>([]);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'sales' | 'payments' | 'pending' | 'cash' | 'archive' | 'history' | 'ledger' | 'analytics' | 'settings' | 'admin' | 'shift' | 'bank_deposits' | 'audit_alerts' | 'ledger_accounts' | 'multi_analytics' | 'audit_logs'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'sales' | 'payments' | 'pending' | 'aggregated_cash' | 'cash' | 'archive' | 'history' | 'ledger' | 'analytics' | 'settings' | 'admin' | 'shift' | 'bank_deposits' | 'audit_alerts' | 'ledger_accounts' | 'multi_analytics' | 'audit_logs' | 'vouchers' | 'goods_receipts_tab'>('sales');
   const [reportSubTab, setReportSubTab] = useState<'ledger' | 'trial' | 'pl' | 'cashflow' | 'visuals'>('ledger');
+  const [cashSubTab, setCashSubTab] = useState<'calc' | 'handover' | 'summary'>('calc');
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -3338,7 +3360,7 @@ export default function App() {
     };
   }, []);
 
-  const [currentAppView, setCurrentAppView] = useState<'launcher' | 'treasury' | 'attendance'>('launcher');
+  const [currentAppView, setCurrentAppView] = useState<'launcher' | 'treasury' | 'attendance' | 'vouchers' | 'goods_receipts'>('launcher');
 
   // Keyboard shortcut listener to add new items and focus them instantly
   useEffect(() => {
@@ -3545,6 +3567,24 @@ export default function App() {
     return (safeLocalStorage.getItem('smart_safe_logo_bg') as any) || 'white';
   });
 
+  const [showAppLogo, setShowAppLogo] = useState<boolean>(() => {
+    const val = safeLocalStorage.getItem('smart_safe_show_app_logo');
+    return val === null ? true : val === 'true';
+  });
+
+  const [showPrintLogo, setShowPrintLogo] = useState<boolean>(() => {
+    const val = safeLocalStorage.getItem('smart_safe_show_print_logo');
+    return val === null ? true : val === 'true';
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_show_app_logo', String(showAppLogo));
+  }, [showAppLogo]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('smart_safe_show_print_logo', String(showPrintLogo));
+  }, [showPrintLogo]);
+
   useEffect(() => {
     safeLocalStorage.setItem('smart_safe_app_logo', appLogoUrl);
   }, [appLogoUrl]);
@@ -3605,7 +3645,9 @@ export default function App() {
         printLogoUrl: printLogoUrl,
         logoSize: logoSize,
         logoPosition: logoPosition,
-        logoBg: logoBg
+        logoBg: logoBg,
+        showAppLogo: showAppLogo,
+        showPrintLogo: showPrintLogo
       });
       // also update local branches list state
       setBranches(prev => prev.map(b => b.id === currentBranchId ? { ...b, companyName: companyName.trim(), appLogoUrl: appLogoUrl } : b));
@@ -3624,11 +3666,14 @@ export default function App() {
   };
   const [viewSnapshot, setViewSnapshot] = useState<DailySnapshot | null>(null);
 
+  const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> => 
+    Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
+
   const loadBranchData = async (branchId: string) => {
     try {
-      // Load custom branch company name and logo if available
+      // Load custom branch company name and logo if available (Publicly readable)
       const branchDocRef = doc(db, 'branches', branchId);
-      const branchDocSnap = await getDoc(branchDocRef);
+      const branchDocSnap = await withTimeout(getDoc(branchDocRef), 5000);
       if (branchDocSnap.exists()) {
         const branchData = branchDocSnap.data();
         if (branchData.companyName) setCompanyName(branchData.companyName);
@@ -3639,10 +3684,23 @@ export default function App() {
         if (branchData.logoSize !== undefined) setLogoSize(branchData.logoSize);
         if (branchData.logoPosition !== undefined) setLogoPosition(branchData.logoPosition);
         if (branchData.logoBg !== undefined) setLogoBg(branchData.logoBg);
+        if (branchData.showAppLogo !== undefined) setShowAppLogo(branchData.showAppLogo);
+        if (branchData.showPrintLogo !== undefined) setShowPrintLogo(branchData.showPrintLogo);
       }
+    } catch (e) {
+      console.warn("Notice: branch branding load skipped or timed out:", e);
+    }
 
+    // Load private treasury state & history (Requires active auth and correct permissions)
+    if (!auth.currentUser) {
+      setState(getInitialState());
+      setHistory([]);
+      return;
+    }
+
+    try {
       const docRef = doc(db, `branches/${branchId}/treasury/state`);
-      const docSnap = await getDoc(docRef);
+      const docSnap = await withTimeout(getDoc(docRef), 5000);
       
       if (docSnap.exists()) {
         const loadedData = docSnap.data() as AppState;
@@ -3668,13 +3726,13 @@ export default function App() {
       
       const historyRef = collection(db, `branches/${branchId}/treasury_history`);
       const q = query(historyRef, orderBy('timestamp', 'desc'));
-      const historySnap = await getDocs(q);
+      const historySnap = await withTimeout(getDocs(q), 5000);
       
       const historyData = historySnap.docs.map((d: any) => ({ id: d.id, ...d.data() } as DailySnapshot));
       setHistory(historyData);
     } catch (e) {
-      console.error(e);
-      showToast("خطأ في تحميل بيانات الفرع", "error");
+      console.warn("Notice: Private data access skipped or timed out:", e);
+      showToast("خطأ أو تأخر في تحميل بيانات المعاملات المالية للفرع", "error");
     }
   };
 
@@ -3777,9 +3835,6 @@ export default function App() {
       setUser(currentUser);
       if (currentUser) {
         try {
-          const withTimeout = (promise: Promise<any>, ms: number) => 
-            Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
-
           // Fetch user profile
           const profileRef = doc(db, `users/${currentUser.uid}`);
           const profileSnap = await withTimeout(getDoc(profileRef), 5000);
@@ -3825,7 +3880,7 @@ export default function App() {
             }
           }
         } catch (error) {
-          console.error("Error loading data from Firebase:", error);
+          console.warn("Notice: Data loading encountered timeout or issue:", error);
           if (error instanceof Error && error.message === 'timeout') {
             showToast("تأخر الاتصال بالسحابة، قد تكون غير متصل بالإنترنت", "error");
           }
@@ -3833,8 +3888,25 @@ export default function App() {
       } else {
         if (isMounted) {
             setUserProfile(null);
-            setCurrentBranchId(null);
-            setBranches([]);
+        }
+        try {
+          // Publicly fetch branches to show branding and branch selection for guests
+          const branchesRef = collection(db, 'branches');
+          const branchesSnap = await withTimeout(getDocs(branchesRef), 5000);
+          const loadedBranches = branchesSnap.docs
+            .map(d => ({id: d.id, ...d.data()} as Branch))
+            .filter(b => !b.deleted);
+          
+          if (isMounted) {
+            setBranches(loadedBranches);
+            if (loadedBranches.length > 0) {
+              const activeBranch = loadedBranches[0];
+              setCurrentBranchId(activeBranch.id);
+              await loadBranchData(activeBranch.id);
+            }
+          }
+        } catch (e) {
+          console.warn("Notice: loading public branch list for guest:", e);
         }
       }
       if (isMounted) {
@@ -5556,9 +5628,11 @@ const handleCopyDailyReport = () => {
         {/* Status Bar */}
         <div className="relative z-10 shrink-0 flex justify-between items-center px-6 py-4 border-b border-slate-900 bg-slate-900/80 backdrop-blur-xl text-slate-100 transition-colors">
           <div className="flex items-center gap-3">
-             <div className={`h-10 relative flex items-center bg-slate-900/50 text-white rounded px-2 border border-slate-800`}>
-               <img src={currentLogo} alt={companyName || "Cash Manager"} style={{ height: `${Math.min(logoSize, 32)}px` }} className="max-w-full object-contain" referrerPolicy="no-referrer" />
-             </div>
+             {showAppLogo && (
+               <div className={`h-10 relative flex items-center bg-slate-900/50 text-white rounded px-2 border border-slate-800`}>
+                 <img src={currentLogo} alt={companyName || "Cash Manager"} style={{ height: `${Math.min(logoSize, 32)}px` }} className="max-w-full object-contain" referrerPolicy="no-referrer" />
+               </div>
+             )}
              <div>
                <h1 className="text-xl font-extrabold tracking-tight flex items-center gap-2 leading-none">
                  <span className="text-[10px] text-emerald-400 bg-white/10 border border-white/10 px-1.5 py-0.5 rounded font-bold tracking-widest font-mono uppercase">ERP</span>
@@ -5610,10 +5684,31 @@ const handleCopyDailyReport = () => {
               <span className="text-xs font-bold drop-shadow-xs tracking-wide text-slate-300 group-hover:text-white">كشف الدوام</span>
             </button>
 
+            {/* Vouchers & Salaries App */}
+            <button 
+              onClick={() => setCurrentAppView('vouchers')}
+              className="flex flex-col items-center gap-2 group active:scale-95 transition-all"
+            >
+              <div className="w-[72px] h-[72px] bg-slate-900 hover:bg-slate-900/80 rounded-[18px] shadow-xl border border-slate-800 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1">
+                <FileText size={30} className="text-indigo-400 drop-shadow-xs" />
+              </div>
+              <span className="text-xs font-bold drop-shadow-xs tracking-wide text-slate-300 group-hover:text-white">السندات والرواتب</span>
+            </button>
+
+            {/* Goods Receipts & Documents App */}
+            <button 
+              onClick={() => setCurrentAppView('goods_receipts')}
+              className="flex flex-col items-center gap-2 group active:scale-95 transition-all"
+            >
+              <div className="w-[72px] h-[72px] bg-slate-900 hover:bg-slate-900/80 rounded-[18px] shadow-xl border border-slate-800 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1">
+                <BookOpen size={30} className="text-sky-400 drop-shadow-xs" />
+              </div>
+              <span className="text-xs font-bold drop-shadow-xs tracking-wide text-slate-300 group-hover:text-white">المستندات والمخازن</span>
+            </button>
+
             {/* Dummy Apps */}
             {[
               { name: 'المبيعات', icon: Receipt, disabled: true },
-              { name: 'المخازن', icon: BookOpen, disabled: true },
               { name: 'الموظفين', icon: LogIn, disabled: true },
               { name: 'التحليلات', icon: BarChart3, disabled: true },
               { name: 'المشتريات', icon: Wallet, disabled: true },
@@ -5630,6 +5725,18 @@ const handleCopyDailyReport = () => {
                 <span className={`text-xs font-bold drop-shadow-xs tracking-wide ${app.disabled ? 'text-slate-600' : 'text-slate-300 group-hover:text-white'}`}>{app.name}</span>
               </button>
             ))}
+            {/* Export Full Source Code Bundle */}
+            <a
+              href="/full-project-code.txt"
+              download="full-project-code.txt"
+              className="flex flex-col items-center gap-2 group active:scale-95 transition-all"
+              title="تحميل كود المشروع بالكامل في ملف واحد لدمجه مع مشروع آخر"
+            >
+              <div className="w-[72px] h-[72px] bg-slate-900 hover:bg-slate-900/80 rounded-[18px] shadow-xl border border-emerald-500/40 flex flex-col items-center justify-center overflow-hidden transition-all group-hover:shadow-2xl group-hover:-translate-y-1">
+                <Download size={30} className="text-emerald-400 drop-shadow-xs" />
+              </div>
+              <span className="text-xs font-bold drop-shadow-xs tracking-wide text-emerald-300 group-hover:text-white">تحميل كود المشروع</span>
+            </a>
           </div>
 
           <div className="text-center text-slate-600 text-[11px] font-medium mt-auto w-full">
@@ -5657,6 +5764,10 @@ const handleCopyDailyReport = () => {
         setLogoPosition={setLogoPosition}
         logoBg={logoBg}
         setLogoBg={setLogoBg}
+        showAppLogo={showAppLogo}
+        setShowAppLogo={setShowAppLogo}
+        showPrintLogo={showPrintLogo}
+        setShowPrintLogo={setShowPrintLogo}
         theme={theme}
         setTheme={setTheme}
         uiScale={uiScale}
@@ -5691,6 +5802,155 @@ const handleCopyDailyReport = () => {
     );
   }
 
+  if (currentAppView === 'vouchers') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100" dir="rtl">
+        {/* Standalone Header */}
+        <div className="bg-[#0d182a] text-white py-4 px-6 flex justify-between items-center shadow-md print:hidden">
+          <div className="flex items-center gap-3">
+            <button 
+              onClick={() => setCurrentAppView('launcher')}
+              className="w-9 h-9 flex items-center justify-center hover:bg-white/10 text-white rounded-xl transition-all"
+              title="العودة للشاشة الرئيسية"
+            >
+              <ArrowRight size={20} />
+            </button>
+            <div>
+              <h2 className="text-lg font-black flex items-center gap-2">
+                <span>إدارة السندات وصرف الرواتب</span>
+                <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded font-bold tracking-wide uppercase">مستقل</span>
+              </h2>
+              <p className="text-[10px] text-slate-400">قسم مستقل تماماً لإصدار ومعاينة وتوقيع سندات صرف مستحقات الموظفين</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            {branches && branches.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Building2 size={14} className="text-indigo-400" />
+                <select 
+                  value={currentBranchId || ""} 
+                  onChange={(e) => {
+                    const nextBranchId = e.target.value || null;
+                    setCurrentBranchId(nextBranchId);
+                    if (nextBranchId) {
+                      loadBranchData(nextBranchId);
+                    } else {
+                      setState(getInitialState());
+                      setHistory([]);
+                    }
+                  }}
+                  className="bg-slate-800 text-white border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 outline-none font-bold hover:bg-slate-750 transition-all cursor-pointer shadow-sm min-w-[140px]"
+                >
+                  <option value="" className="text-slate-900 bg-white">-- اختر الفرع للرواتب --</option>
+                  {branches.map(b => (
+                    <option key={b.id} value={b.id} className="text-slate-900 bg-white">
+                      {b.companyName ? `${b.companyName} - ${b.name}` : b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <span className="text-xs text-slate-300 font-mono font-bold bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700/60">
+              الفرع: {currentBranchId ? branches.find(b => b.id === currentBranchId)?.name : 'غير محدد'}
+            </span>
+          </div>
+        </div>
+
+        {/* Content Container */}
+        <div className="max-w-7xl mx-auto p-4 md:p-8">
+          <VouchersManager
+            currentBranchId={currentBranchId || ''}
+            userProfile={userProfile}
+            state={state}
+            setState={setState}
+            showToast={showToast}
+            formatNum={formatNum}
+            companyName={companyName}
+            showPrintLogo={showPrintLogo}
+            printLogoUrl={printLogoUrl || appLogoUrl}
+            onClose={() => setCurrentAppView('launcher')}
+            branches={branches}
+            onBranchChange={(branchId) => {
+              setCurrentBranchId(branchId);
+              loadBranchData(branchId);
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (currentAppView === 'goods_receipts') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100" dir="rtl">
+        {/* Standalone Header */}
+        <div className="bg-[#0d182a] text-white py-4 px-6 flex justify-between items-center shadow-md print:hidden">
+          <div className="flex items-center gap-3">
+            <button 
+              onClick={() => setCurrentAppView('launcher')}
+              className="w-9 h-9 flex items-center justify-center hover:bg-white/10 text-white rounded-xl transition-all"
+              title="العودة للشاشة الرئيسية"
+            >
+              <ArrowRight size={20} />
+            </button>
+            <div>
+              <h2 className="text-lg font-black flex items-center gap-2">
+                <span>إدارة مستندات استلام البضائع</span>
+                <span className="text-[10px] bg-sky-600 text-white px-2 py-0.5 rounded font-bold tracking-wide uppercase">مستقل</span>
+              </h2>
+              <p className="text-[10px] text-slate-400">قسم متكامل لتسجيل ومتابعة مستندات الاستلام والعهدة وتوريد البضائع للمخازن</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            {branches && branches.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Building2 size={14} className="text-sky-400" />
+                <select 
+                  value={currentBranchId || ""} 
+                  onChange={(e) => {
+                    const nextBranchId = e.target.value || null;
+                    setCurrentBranchId(nextBranchId);
+                    if (nextBranchId) {
+                      loadBranchData(nextBranchId);
+                    } else {
+                      setState(getInitialState());
+                      setHistory([]);
+                    }
+                  }}
+                  className="bg-slate-800 text-white border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 outline-none font-bold hover:bg-slate-750 transition-all cursor-pointer shadow-sm min-w-[140px]"
+                >
+                  <option value="" className="text-slate-900 bg-white">-- اختر الفرع للمستندات --</option>
+                  {branches.map(b => (
+                    <option key={b.id} value={b.id} className="text-slate-900 bg-white">
+                      {b.companyName ? `${b.companyName} - ${b.name}` : b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <span className="text-xs text-slate-300 font-mono font-bold bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700/60">
+              الفرع الحالي: {currentBranchId ? branches.find(b => b.id === currentBranchId)?.name : 'غير محدد'}
+            </span>
+          </div>
+        </div>
+
+        {/* Content Container */}
+        <div className="max-w-7xl mx-auto p-4 md:p-8">
+          <GoodsReceiptManager
+            goodsReceipts={state.goodsReceipts || []}
+            onSaveReceipts={(updatedReceipts) => {
+              setState(prev => ({ ...prev, goodsReceipts: updatedReceipts }));
+            }}
+            formatNum={formatNum}
+            currentBranchName={currentBranchId ? (branches.find(b => b.id === currentBranchId)?.name || "الفرع الرئيسي") : "الفرع الرئيسي"}
+            userName={user?.email || "أمين المستودع"}
+            companyName={companyName}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`min-h-screen pb-24 md:pb-0 bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-200 font-sans selection:bg-brand-100 selection:text-brand-900 print:text-black ${printView !== "none" ? "print:bg-white dark:bg-slate-900" : ""} `} dir="rtl">
       <div style={{ zoom: uiScale }}>
@@ -5708,17 +5968,19 @@ const handleCopyDailyReport = () => {
                 <ArrowRight size={18} />
               </button>
               
-              <div className="flex items-center py-1">
-                <div className={`h-11 md:h-13 ${logoBg === 'transparent' ? 'bg-transparent' : logoBg === 'dark' ? 'bg-slate-900 text-white border border-slate-700' : 'bg-white text-slate-900 ring-1 ring-white/10'} rounded-[6px] px-3 flex items-center justify-center overflow-hidden shadow-xs transition-all duration-300`}>
-                  <img 
-                    src={currentLogo} 
-                    alt={companyName || "Cash Manager"} 
-                    style={{ height: `${logoSize}px` }} 
-                    className="max-w-full object-contain" 
-                    referrerPolicy="no-referrer" 
-                  />
+              {showAppLogo && (
+                <div className="flex items-center py-1">
+                  <div className={`h-11 md:h-13 ${logoBg === 'transparent' ? 'bg-transparent' : logoBg === 'dark' ? 'bg-slate-900 text-white border border-slate-700' : 'bg-white text-slate-900 ring-1 ring-white/10'} rounded-[6px] px-3 flex items-center justify-center overflow-hidden shadow-xs transition-all duration-300`}>
+                    <img 
+                      src={currentLogo} 
+                      alt={companyName || "Cash Manager"} 
+                      style={{ height: `${logoSize}px` }} 
+                      className="max-w-full object-contain" 
+                      referrerPolicy="no-referrer" 
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             
             {/* Action Buttons on the left side (RTL end) */}
@@ -5866,6 +6128,7 @@ const handleCopyDailyReport = () => {
                     icon: Activity,
                     subTabs: [
                       { id: 'dashboard', label: 'الرئيسية', icon: Activity },
+                      { id: 'goods_receipts_tab', label: 'إثباتات واستلام البضائع (المستندات)', icon: BookOpen },
                       { id: 'cash', label: 'جرد العملات والكاش', icon: Wallet },
                       { id: 'shift', label: 'إغلاق الوردية', icon: Clock }
                     ]
@@ -5878,9 +6141,11 @@ const handleCopyDailyReport = () => {
                       { id: 'sales', label: 'المبيعات والـ POS', icon: Receipt },
                       { id: 'payments', label: 'المدفوعات والمصروفات', icon: ArrowUpRight },
                       { id: 'bank_deposits', label: 'الإيداعات البنكية', icon: Building2 },
-                      { id: 'pending', label: 'الأموال المعلقة', icon: AlertCircle }
+                      { id: 'pending', label: 'الأموال المعلقة', icon: AlertCircle },
+                      { id: 'aggregated_cash', label: 'جرد النقدية (مبالغ مجمعة)', icon: Layers }
                     ]
                   },
+
                   {
                     id: 'group_audit',
                     title: 'الرقابة والمطابقة',
@@ -6358,489 +6623,260 @@ const handleCopyDailyReport = () => {
                         </div>
                       </div>
                     </div>
+
+                    {/* قسم المستندات وإثباتات استلام البضائع */}
+                    <div className="mt-8">
+                      <GoodsReceiptManager
+                        goodsReceipts={state.goodsReceipts || []}
+                        onSaveReceipts={(updatedReceipts) => {
+                          setState(prev => ({ ...prev, goodsReceipts: updatedReceipts }));
+                        }}
+                        formatNum={formatNum}
+                        currentBranchName={currentBranchId ? (branches.find(b => b.id === currentBranchId)?.name || "الفرع الرئيسي") : "الفرع الرئيسي"}
+                        userName={user?.email || "أمين المستودع"}
+                        companyName={companyName}
+                      />
+                    </div>
                   </div>
                 )}
 
                 {/* Sales Tab */}
-                { (activeTab === 'sales' || (isExporting && exportMode === 'detailed')) && (<div className="print:block mb-6">
-                <div className="bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700/60 overflow-hidden mb-6 flex flex-col">
-                  <div className="bg-transparent text-slate-800 dark:text-slate-200 px-5 flex items-center gap-2 font-semibold text-[15px] pt-4 pb-2">
-                    <Receipt size={20} /> مبيعات نقاط البيع
-                  </div>
-                  <datalist id="list-posData">
-                    {(state.savedNames?.posData || []).map(name => <option key={name} value={name} />)}
-                  </datalist>
-                  <div className="p-4 overflow-x-auto">
-                    <table className="w-full text-[15px] text-right border-collapse border border-slate-200 dark:border-slate-700/80">
-                      <thead>
-                        <tr className="text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[22%] min-w-[160px]">نقطة البيع</th>
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">إجمالي المبيعات</th>
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">المرتجعات</th>
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">صافي المبيعات</th>
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">الشبكات (تخصم)</th>
-                          <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[16%]">الكاش الفعلي</th>
-                          <th className="py-3 px-3 font-bold text-center border border-slate-200 dark:border-slate-700/80 w-[10%] print:hidden">إجراءات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(state.posData || []).map((pos, index) => {
-                          const net = pos.sales - pos.returns;
-                          const posNetworksTotal = sumNetworks(pos.networks);
-                          return (
-                            <tr key={pos.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/40 dark:hover:bg-slate-800/20 transition-all relative group">
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 min-w-[160px]">
-                                <EditableTextInput 
-                                  id={`input-posData-name-${pos.id}`}
-                                  value={pos.name} 
-                                  list="list-posData"
-                                  onSave={(val: string) => {
-                                    const newData = [...state.posData];
-                                    newData[index].name = val;
-                                    updateField('posData', newData);
-                                  }} 
-                                  onBlur={(e: any) => addSavedName('posData', e.target.value)}
-                                  className="w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5 font-medium"
-                                />
-                              </td>
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
-                                <Input 
-                                  id={`input-posData-sales-${pos.id}`}
-                                  type="number" 
-                                  value={pos.sales !== undefined ? round2(pos.sales) : ''} 
-                                  onChange={(e: any) => {
-                                    const newData = [...state.posData];
-                                    newData[index].sales = Number(e.target.value);
-                                    updateField('posData', newData);
-                                  }} 
-                                  dir="ltr" 
-                                  className="text-left w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5" 
-                                />
-                              </td>
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
-                                <Input 
-                                  id={`input-posData-returns-${pos.id}`}
-                                  type="number" 
-                                  value={pos.returns !== undefined ? round2(pos.returns) : ''} 
-                                  onChange={(e: any) => {
-                                    const newData = [...state.posData];
-                                    newData[index].returns = Number(e.target.value);
-                                    updateField('posData', newData);
-                                  }} 
-                                  dir="ltr" 
-                                  className="text-left text-rose-600 w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] px-3 py-1.5" 
-                                />
-                              </td>
-                              <td className="py-2.5 px-3 border border-slate-200 dark:border-slate-800 text-left font-bold text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(net)}</td>
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
-                                <button 
-                                  onClick={() => setActiveNetworkPosId(pos.id)}
-                                  className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-[4px] px-3 py-1.5 text-left hover:bg-amber-50 hover:border-amber-300 dark:hover:bg-amber-950/20 dark:hover:border-amber-900 transition-colors text-amber-700 dark:text-amber-400 font-semibold flex justify-between items-center"
-                                  dir="ltr"
-                                >
-                                  <span>{formatNum(posNetworksTotal)}</span>
-                                  <span className="text-xs bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded-[4px]">
-                                    {pos.networks.length} مبالغ
-                                  </span>
-                                </button>
-                              </td>
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
-                                <Input 
-                                  id={`input-posData-physicalCash-${pos.id}`}
-                                  type="number" 
-                                  value={pos.physicalCash !== undefined ? round2(pos.physicalCash) : ''} 
-                                  placeholder="" 
-                                  onChange={(e: any) => {
-                                    const newData = [...state.posData];
-                                    newData[index].physicalCash = e.target.value === '' ? undefined : Number(e.target.value);
-                                    updateField('posData', newData);
-                                  }} 
-                                  dir="ltr" 
-                                  className="text-left font-bold text-slate-800 dark:text-slate-200 pointer-events-auto bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-500 dark:focus:border-brand-500 transition-all rounded-[4px] font-mono text-lg tracking-tight px-3 py-1.5" 
-                                />
-                              </td>
-                              <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 flex justify-center items-center gap-1.5 print:hidden">
-                                <button 
-                                  onClick={() => {
-                                    const newData = [...state.posData];
-                                    newData[index].isPinned = !newData[index].isPinned;
-                                    updateField('posData', newData);
-                                  }} 
-                                  title="تثبيت النقطة لليوم التالي"
-                                  className={`p-2 rounded-[4px] transition-all ${pos.isPinned ? 'text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                                >
-                                  <Pin size={18} className={pos.isPinned ? "fill-current text-indigo-600" : ""} />
-                                </button>
-                                <button 
-                                  onClick={() => updateField('posData', state.posData.filter(p => p.id !== pos.id))} 
-                                  className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 p-2 rounded-[4px] transition-all" title="إزالة النقطة"
-                                >
-                                  <Trash2 size={18} />
-                                </button>
-                                <div className="flex bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-[4px] overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
-                                  <button onClick={() => handlePrintPos(pos.id, 'a4')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-xs transition-colors border-l border-slate-200 dark:border-slate-700" title="طباعة A4">A4</button>
-                                  <button onClick={() => handlePrintPos(pos.id, 'thermal')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-[11px] transition-colors flex items-center" title="طباعة إيصال حراري">إيصال</button>
-                                </div>
-                              </td>
+                { (activeTab === 'sales' || (isExporting && exportMode === 'detailed')) && (
+                  <div className="print:block mb-6">
+                    <div className="bg-white dark:bg-slate-900 print:bg-white rounded-[4px] shadow-sm border border-slate-200 dark:border-slate-700/60 overflow-hidden mb-6 flex flex-col">
+                      <div className="bg-transparent text-slate-800 dark:text-slate-200 px-5 flex items-center gap-2 font-semibold text-[15px] pt-4 pb-2">
+                        <Receipt size={20} /> مبيعات نقاط البيع
+                      </div>
+                      <datalist id="list-posData">
+                        {(state.savedNames?.posData || []).map(name => <option key={name} value={name} />)}
+                      </datalist>
+                      <div className="p-4 overflow-x-auto">
+                        <table className="w-full text-[15px] text-right border-collapse border border-slate-200 dark:border-slate-700/80">
+                          <thead>
+                            <tr className="text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[22%] min-w-[160px]">نقطة البيع</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">إجمالي المبيعات</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">المرتجعات</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">صافي المبيعات</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">الشبكات (تخصم)</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[15%]">الكاش الفعلي</th>
+                              <th className="py-3 px-3 font-bold border border-slate-200 dark:border-slate-700/80 w-[10%] print:hidden">إجراءات</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot>
-                        <tr className="bg-slate-50 dark:bg-slate-800/60 font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-700">
-                          <td className="py-3 px-3 border border-slate-200 dark:border-slate-700">الإجمالي</td>
-                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700" dir="ltr">{formatNum(currentSummary.totalSales)}</td>
-                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-rose-600" dir="ltr">{formatNum(currentSummary.totalReturns)}</td>
-                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-[#2b7d2b] text-brand-success" dir="ltr">{formatNum(currentSummary.netSales)}</td>
-                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-amber-600" dir="ltr">{formatNum(currentSummary.totalNetworks)}</td>
-                          <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white tracking-tight" dir="ltr">{formatNum(state.posData.reduce((acc, p) => acc + (p.physicalCash || 0), 0))}</td>
-                          <td className="border border-slate-200 dark:border-slate-700 print:hidden"></td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                    <button onClick={addPOSRow} className="mt-4 flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:bg-slate-800/80 text-[14px] font-medium px-4 py-2 rounded-[4px] transition-all active:scale-95 shadow-sm hover:border-slate-300 dark:hover:border-slate-600">
-                      <Plus size={16} /> إضافة نقطة بيع جديدة <kbd className="mr-2 px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-slate-400 select-none">F9</kbd>
-                    </button>
-                  </div>
-                </div>
-                {renderTable('مردود مصروف (يضاف للخزينة)', 'expenseRefunds', Undo2, '')}
-              </div>
-              )}
-
-              {/* Payments Tab */}
-              { (activeTab === 'payments' || (isExporting && exportMode === 'detailed')) && (<div className="print:block mb-6">
-                {renderTable('تحويلات العملاء (شبكة/بنكي تخصم من الخزينة)', 'customerTransfers', CreditCard, '')}
-                {renderTable('سداد شركات وموردين', 'companyPayments', ArrowUpRight, '')}
-                {/* Expenses table with showInSummary toggle */}
-                {renderTable('مصروفات متنوعة (رواتب، نثريات...)', 'expenses', ArrowUpRight, '', false, true)}
-                {renderTable('إيداعات بنكية', 'cashDeposits', Wallet, '')}
-              </div>
-              )}
-
-              {/* Pending Funds Tab */}
-              { (activeTab === 'pending' || (isExporting && exportMode === 'detailed')) && (<div className="print:block mb-6">
-                {!isExporting && (
-                  <div className="flex flex-col sm:flex-row justify-between mb-6 gap-4">
-                    <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-[4px] text-[15px] flex gap-3 items-start flex-1">
-                      <AlertCircle className="shrink-0 mt-0.5" size={18} />
-                      <p>
-                        <strong>الأموال المعلقة:</strong> تُرحل بالكامل لليوم التالي حتى يتم تسويتها. <br/>
-                        - لإضافة أكثر من مبلغ لنفس الشخص/الشركة، اضغط "إضافة بند" واكتب نفس الاسم.<br/>
-                        - عند السداد، اضغط على <strong>علامة الصح الخضراء</strong> لتسوية المبلغ ونقله إلى <strong>الأرشيف</strong>.
-                      </p>
-                    </div>
-                    <button onClick={handlePrintPending} className="flex h-fit items-center gap-2 bg-amber-600 text-white px-5 py-3 rounded-[4px] hover:bg-amber-700 transition-colors font-bold shadow-sm whitespace-nowrap">
-                      <Download size={20} /> تصدير السجل كـ PDF
-                    </button>
-                  </div>
-                )}
-                {renderTable('أموال معلقة لنا (تُحسب ككاش بالخزينة)', 'pendingFundsOwedToUs', ArrowDownRight, '', true)}
-                {renderTable('أموال معلقة علينا (تُخصم من الخزينة)', 'pendingFundsOwedByUs', ArrowUpRight, '', true)}
-              </div>
-              )}
-
-              {/* Cash Count & Cash Manager Tab */}
-              { (activeTab === 'cash' || (isExporting && exportMode === 'detailed')) && (
-                <div className="print:block mb-6 flex flex-col gap-6">
-
-                  {/* Header & Action Toolbar */}
-                  <div className="bg-slate-900 text-white p-6 rounded-xl shadow-md border border-slate-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <div className="bg-indigo-500/20 text-indigo-400 p-2.5 rounded-lg">
-                          <Wallet size={24} />
-                        </div>
-                        <div>
-                          <h2 className="text-xl font-bold">إدارة النقدية والجرد الفعلي</h2>
-                          <p className="text-xs text-slate-400 mt-0.5">مطابقة عجز وفائض الخزينة، حاسبة الفئات الآلية، وتوثيق محاضر تسليم الورديات</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                      <button
-                        onClick={() => handlePrintCashAudit('a4')}
-                        className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5 rounded-lg transition-all shadow-sm active:scale-95"
-                      >
-                        <Printer size={15} /> طباعة محضر الجرد (A4)
-                      </button>
-                      <button
-                        onClick={() => handlePrintCashAudit('thermal')}
-                        className="flex-1 md:flex-initial flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-4 py-2.5 rounded-lg transition-all border border-slate-700 active:scale-95"
-                      >
-                        <Printer size={15} /> إيصال حراري
-                      </button>
-                      <button
-                        onClick={() => {
-                          setState(prev => ({ ...prev, cashDenominations: { ...defaultDenominations } }));
-                          showToast("تم إعادة ضبط وتفريغ حاسبة الفئات النقدية", "success");
-                        }}
-                        className="flex items-center justify-center gap-1.5 bg-slate-800/80 hover:bg-slate-800 text-rose-400 text-xs font-bold px-3.5 py-2.5 rounded-lg transition-all border border-slate-700 hover:text-rose-300 active:scale-95"
-                        title="تفريغ حاسبة الفئات النقدية"
-                      >
-                        <RotateCcw size={14} /> تفريغ الفئات
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 4 Audit Stat Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {/* 1. Expected Cash */}
-                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
-                      <div>
-                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">الرصيد الدفتري المتوقع</div>
-                        <div className="text-2xl font-black text-slate-800 dark:text-slate-100 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.expectedCash)}</div>
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5">الرصيد المحسوب من الوارد والمنصرف</div>
-                    </div>
-
-                    {/* 2. Actual Physical Cash */}
-                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-indigo-100 dark:border-indigo-950/40 shadow-xs flex flex-col justify-between">
-                      <div>
-                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">إجمالي الكاش المجلود الفعلي</div>
-                        <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.physicalCash)}</div>
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5">الفئات: {formatNum(currentSummary.physicalDenominations)} + الرزم</div>
-                    </div>
-
-                    {/* 3. Net Pending */}
-                    <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
-                      <div>
-                        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">صافي الأموال المعلقة</div>
-                        <div className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono tracking-tight" dir="ltr">{formatNum(currentSummary.totalPendingOwedToUs - currentSummary.totalPendingOwedByUs)}</div>
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-2 border-t border-slate-100 dark:border-slate-800/80 pt-1.5 flex justify-between">
-                        <span>لنا: {formatNum(currentSummary.totalPendingOwedToUs)}</span>
-                        <span>علينا: {formatNum(currentSummary.totalPendingOwedByUs)}</span>
-                      </div>
-                    </div>
-
-                    {/* 4. Variance Status */}
-                    <div className={`p-5 rounded-xl border shadow-xs flex flex-col justify-between ${
-                      currentSummary.difference === 0 
-                        ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-300' 
-                        : currentSummary.difference > 0 
-                          ? 'bg-blue-50/70 dark:bg-blue-950/20 border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-300' 
-                          : 'bg-rose-50/70 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-300'
-                    }`}>
-                      <div>
-                        <div className="text-xs font-bold mb-1 opacity-80">نتيجة مطابقة الخزينة</div>
-                        <div className="text-2xl font-black font-mono tracking-tight flex items-center justify-between" dir="ltr">
-                          <span>{currentSummary.difference > 0 ? '+' : ''}{formatNum(currentSummary.difference)}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-white/90 dark:bg-black/40 shadow-2xs">
-                            {currentSummary.difference === 0 ? '🟢 مطابقة' : currentSummary.difference > 0 ? '🔵 زيادة' : '⚠️ عجز'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="text-[11px] opacity-85 mt-2 border-t border-current/10 pt-1.5">
-                        {currentSummary.difference === 0 ? 'الرصيد الفعلي يطابق الدفتري تماماً' : currentSummary.difference > 0 ? 'يوجد مبلغ زائد في الخزينة' : 'يرجى مراجعة المصروفات والمبيعات'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2 Column Bento Layout for Better Formatting */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-
-                    {/* Right Column: Cash Denominations (7 Columns) */}
-                    <div className="lg:col-span-7 flex flex-col gap-6">
-                      
-                      {/* Cash Denominations Calculator */}
-                      <div className="bg-white dark:bg-slate-900 print:bg-white rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
-                        <div className="bg-slate-50 dark:bg-slate-800/80 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between font-bold text-[15px]">
-                          <div className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
-                            <Coins size={20} className="text-indigo-600" />
-                            <span>جرد وتفنيد الفئات النقدية (Bills Calculator)</span>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-xs text-slate-500 font-semibold hidden sm:inline">إجمالي الفئات:</span>
-                            <div className="bg-indigo-600 text-white font-mono px-3 py-1 rounded-lg text-sm font-bold shadow-xs" dir="ltr">
-                              {formatNum(currentSummary.physicalDenominations)} ر.س
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {['500', '200', '100', '50', '20', '10', '5', '1'].map(denom => {
-                            const count = Number(state.cashDenominations[denom] || 0);
-                            const subtotal = Number(denom) * count;
-                            const pct = currentSummary.physicalDenominations > 0 ? (subtotal / currentSummary.physicalDenominations) * 100 : 0;
-
-                            return (
-                              <div key={denom} className="flex flex-col p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-700/60 hover:border-indigo-300 dark:hover:border-indigo-500/50 transition-all gap-3">
-                                
-                                {/* Top Line: Denom & Subtotal */}
-                                <div className="flex items-center justify-between">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-bold text-slate-400">فئة</span>
-                                    <span className="text-lg font-black text-slate-800 dark:text-slate-100">{denom}</span>
-                                    <span className="text-[10px] font-bold text-slate-400 bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">ر.س</span>
-                                  </div>
-                                  <div className="text-left font-black text-indigo-600 dark:text-indigo-400 font-mono text-base" dir="ltr">
-                                    {formatNum(subtotal)}
-                                  </div>
-                                </div>
-
-                                {/* Count Input */}
-                                <div className="relative">
-                                  <Input 
-                                    type="number" 
-                                    value={state.cashDenominations[denom] || ''} 
-                                    placeholder="0"
-                                    onChange={(e: any) => {
-                                      const val = Math.max(0, Number(e.target.value) || 0);
-                                      setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: val } }));
-                                    }} 
-                                    className="text-center font-bold text-lg h-11 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-indigo-500" 
-                                  />
-                                </div>
-
-                                {/* Fast Adjustment Row */}
-                                <div className="flex flex-col gap-2">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <div className="flex items-center gap-1 flex-wrap">
-                                      {[-1, 1, 5, 10, 50].map((step) => (
-                                        <button
-                                          key={step}
-                                          type="button"
-                                          onClick={() => {
-                                            const cur = Number(state.cashDenominations[denom] || 0);
-                                            const next = Math.max(0, cur + step);
-                                            setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: next } }));
-                                          }}
-                                          className="px-2 py-1 text-[11px] font-bold rounded bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-400 transition-colors cursor-pointer"
-                                        >
-                                          {step > 0 ? `+${step}` : step}
-                                        </button>
-                                      ))}
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => setState(prev => ({ ...prev, cashDenominations: { ...prev.cashDenominations, [denom]: 0 } }))}
-                                      className="px-2 py-1 text-[11px] font-bold rounded bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer"
-                                    >
-                                      تصفير
-                                    </button>
-                                  </div>
-
-                                  {/* Visual Weight Bar */}
-                                  <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
-                                    <div className="bg-indigo-500 h-full rounded-full transition-all duration-300" style={{ width: `${Math.min(100, pct)}%` }} />
-                                  </div>
-                                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono">
-                                    <span>النسبة بالدرج</span>
-                                    <span>{pct.toFixed(0)}%</span>
-                                  </div>
-                                </div>
-
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                    </div>
-
-                    {/* Left Column: Shift details, Custom Cash, Expenses (5 Columns) */}
-                    <div className="lg:col-span-5 flex flex-col gap-6">
-
-                      {/* Shift & Handover Info Section */}
-                      <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
-                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-4 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2">
-                          <UserCheck size={18} className="text-indigo-600" />
-                          <span>بيانات الوردية وتوثيق محضر التسليم</span>
-                        </h3>
-                        <div className="flex flex-col gap-4">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-xs font-bold text-slate-500 mb-1">اسم / رقم الوردية</label>
-                              <input
-                                type="text"
-                                value={shiftInfo.shiftName}
-                                onChange={(e) => setShiftInfo(prev => ({ ...prev, shiftName: e.target.value }))}
-                                placeholder="مثال: الوردية الصباحية"
-                                className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-bold text-slate-500 mb-1">أمين الخزينة المسلّم</label>
-                              <input
-                                type="text"
-                                value={shiftInfo.cashierName}
-                                onChange={(e) => setShiftInfo(prev => ({ ...prev, cashierName: e.target.value }))}
-                                placeholder="اسم الموظف المسلّم"
-                                className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
-                              />
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">المستلّم / المشرف</label>
-                            <input
-                              type="text"
-                              value={shiftInfo.receiverName}
-                              onChange={(e) => setShiftInfo(prev => ({ ...prev, receiverName: e.target.value }))}
-                              placeholder="اسم المستلم أو المشرف المسؤول"
-                              className="w-full text-xs font-bold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">تفسير العجز / الفائض وملاحظات الجرد</label>
-                            <textarea
-                              rows={3}
-                              value={shiftInfo.varianceNotes}
-                              onChange={(e) => setShiftInfo(prev => ({ ...prev, varianceNotes: e.target.value }))}
-                              placeholder="اكتب أي ملاحظات خاصة بالجرد الفعلي أو دواع الفوارق..."
-                              className="w-full text-xs font-semibold p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all outline-none resize-none"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Custom Cash Bundles */}
-                      <div className="bg-white dark:bg-slate-900 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs">
-                        {renderTable('مبالغ نقدية مجمعة (رزم / عُهَد معدودة مسبقاً)', 'customCashAmounts', Layers, '')}
-                      </div>
-
-                      {/* Expenses Breakdown Visualizer */}
-                      {(state.expenses || []).length > 0 && (
-                        <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
-                          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-                            <TrendingUp size={18} className="text-rose-500" />
-                            <span>توزيع المصروفات والعهدة النثرية</span>
-                          </h3>
-                          <div className="flex flex-col gap-3">
-                            {Object.entries(
-                              (state.expenses || []).reduce((acc: any, item: any) => {
-                                const cat = item.name || 'مصروف عام';
-                                acc[cat] = (acc[cat] || 0) + (Number(item.amount) || 0);
-                                return acc;
-                              }, {})
-                            ).map(([category, amount]: [string, any]) => {
-                              const pct = currentSummary.totalExpenses > 0 ? (amount / currentSummary.totalExpenses) * 100 : 0;
+                          </thead>
+                          <tbody>
+                            {(state.posData || []).map((pos, index) => {
+                              const net = pos.sales - pos.returns;
+                              const posNetworksTotal = sumNetworks(pos.networks);
                               return (
-                                <div key={category} className="bg-slate-50 dark:bg-slate-800/30 p-3 rounded-lg border border-slate-200/80 dark:border-slate-800">
-                                  <div className="flex justify-between items-center text-xs font-bold mb-1.5">
-                                    <span className="text-slate-700 dark:text-slate-300">{category}</span>
-                                    <span className="text-rose-600 dark:text-rose-400 font-mono" dir="ltr">{formatNum(amount)} ر.س</span>
-                                  </div>
-                                  <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
-                                    <div className="bg-rose-500 h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(100, pct)}%` }} />
-                                  </div>
-                                  <div className="flex justify-between text-[10px] text-slate-400 font-mono mt-1" dir="ltr">
-                                    <span>{pct.toFixed(1)}% من المصاريف</span>
-                                  </div>
-                                </div>
+                                <tr key={pos.id} className="border-b border-slate-200 dark:border-slate-800 hover:bg-slate-50/40 dark:hover:bg-slate-800/20 transition-all relative group">
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 min-w-[160px]">
+                                    <EditableTextInput 
+                                      id={`input-posData-name-${pos.id}`}
+                                      value={pos.name} 
+                                      list="list-posData"
+                                      onSave={(val) => {
+                                        const newData = [...state.posData];
+                                        newData[index].name = val;
+                                        updateField('posData', newData);
+                                      }} 
+                                      onBlur={(e) => addSavedName('posData', e.target.value)}
+                                      className="w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-indigo-500 transition-all rounded-[4px] px-3 py-1.5 font-medium"
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
+                                    <Input 
+                                      id={`input-posData-sales-${pos.id}`}
+                                      type="number" 
+                                      value={pos.sales !== undefined ? round2(pos.sales) : ''} 
+                                      onChange={(e) => {
+                                        const newData = [...state.posData];
+                                        newData[index].sales = Number(e.target.value);
+                                        updateField('posData', newData);
+                                      }} 
+                                      dir="ltr" 
+                                      className="text-left w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-indigo-500 transition-all rounded-[4px] px-3 py-1.5" 
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
+                                    <Input 
+                                      id={`input-posData-returns-${pos.id}`}
+                                      type="number" 
+                                      value={pos.returns !== undefined ? round2(pos.returns) : ''} 
+                                      onChange={(e) => {
+                                        const newData = [...state.posData];
+                                        newData[index].returns = Number(e.target.value);
+                                        updateField('posData', newData);
+                                      }} 
+                                      dir="ltr" 
+                                      className="text-left text-rose-600 w-full bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-indigo-500 transition-all rounded-[4px] px-3 py-1.5" 
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-3 border border-slate-200 dark:border-slate-800 text-left font-bold text-emerald-600" dir="ltr">{formatNum(net)}</td>
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
+                                    <button 
+                                      onClick={() => setActiveNetworkPosId(pos.id)}
+                                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-[4px] px-3 py-1.5 text-left hover:bg-amber-50 hover:border-amber-300 dark:hover:bg-amber-950/20 dark:hover:border-amber-900 transition-colors text-amber-700 dark:text-amber-400 font-semibold flex justify-between items-center"
+                                      dir="ltr"
+                                    >
+                                      <span>{formatNum(posNetworksTotal)}</span>
+                                      <span className="text-xs bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded-[4px]">
+                                        {pos.networks.length} مبالغ
+                                      </span>
+                                    </button>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80">
+                                    <Input 
+                                      id={`input-posData-physicalCash-${pos.id}`}
+                                      type="number" 
+                                      value={pos.physicalCash !== undefined ? round2(pos.physicalCash) : ''} 
+                                      placeholder="" 
+                                      onChange={(e) => {
+                                        const newData = [...state.posData];
+                                        newData[index].physicalCash = e.target.value === '' ? undefined : Number(e.target.value);
+                                        updateField('posData', newData);
+                                      }} 
+                                      dir="ltr" 
+                                      className="text-left font-bold text-slate-800 dark:text-slate-200 pointer-events-auto bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 focus:bg-white dark:focus:bg-slate-900 focus:border-indigo-500 transition-all rounded-[4px] font-mono text-lg tracking-tight px-3 py-1.5" 
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-2.5 border border-slate-200 dark:border-slate-800/80 flex justify-center items-center gap-1.5 print:hidden">
+                                    <button 
+                                      onClick={() => {
+                                        const newData = [...state.posData];
+                                        newData[index].isPinned = !newData[index].isPinned;
+                                        updateField('posData', newData);
+                                      }} 
+                                      title="تثبيت النقطة لليوم التالي"
+                                      className={`p-2 rounded-[4px] transition-all ${pos.isPinned ? 'text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                                    >
+                                      <Pin size={18} className={pos.isPinned ? "fill-current text-indigo-600" : ""} />
+                                    </button>
+                                    <button 
+                                      onClick={() => updateField('posData', state.posData.filter(p => p.id !== pos.id))} 
+                                      className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 p-2 rounded-[4px] transition-all" title="إزالة النقطة"
+                                    >
+                                      <Trash2 size={18} />
+                                    </button>
+                                    <div className="flex bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-[4px] overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
+                                      <button onClick={() => handlePrintPos(pos.id, 'a4')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-xs transition-colors border-l border-slate-200 dark:border-slate-700" title="طباعة A4">A4</button>
+                                      <button onClick={() => handlePrintPos(pos.id, 'thermal')} className="hover:bg-slate-200 dark:hover:bg-slate-700 dark:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-200 font-bold p-1.5 px-2 text-[11px] transition-colors flex items-center" title="طباعة إيصال حراري">إيصال</button>
+                                    </div>
+                                  </td>
+                                </tr>
                               );
                             })}
-                          </div>
-                        </div>
-                      )}
-
+                          </tbody>
+                          <tfoot>
+                            <tr className="bg-slate-50 dark:bg-slate-800/60 font-bold text-slate-800 dark:text-slate-200 border-t border-slate-200 dark:border-slate-700">
+                              <td className="py-3 px-3 border border-slate-200 dark:border-slate-700">الإجمالي</td>
+                              <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700" dir="ltr">{formatNum(currentSummary.totalSales)}</td>
+                              <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-rose-600" dir="ltr">{formatNum(currentSummary.totalReturns)}</td>
+                              <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-emerald-600" dir="ltr">{formatNum(currentSummary.netSales)}</td>
+                              <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-amber-600" dir="ltr">{formatNum(currentSummary.totalNetworks)}</td>
+                              <td className="py-3 px-3 text-left border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white tracking-tight" dir="ltr">{formatNum(state.posData.reduce((acc, p) => acc + (p.physicalCash || 0), 0))}</td>
+                              <td className="border border-slate-200 dark:border-slate-700 print:hidden"></td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                      <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/20 print:hidden">
+                        <button 
+                          onClick={addPOSRow} 
+                          className="text-xs bg-brand-50 hover:bg-brand-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-brand-600 dark:text-brand-400 font-bold px-4 py-2 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Plus size={14} /> إضافة نقطة بيع جديدة
+                        </button>
+                      </div>
                     </div>
-
                   </div>
+                )}
 
-                </div>
-              )}
+                {/* Payments and Expenses Tab */}
+                {activeTab === 'payments' && (
+                  <div className="space-y-6 mb-8 print:block">
+                    {renderTable('المصروفات التشغيلية والعهدة النثرية', 'expenses', ArrowUpRight, 'rose', false, true)}
+                    {renderTable('مدفوعات وسداد الشركات والموردين', 'companyPayments', Building2, 'indigo', false, true)}
+                    {renderTable('استرداد مصروفات وتسويات داخلة', 'expenseRefunds', ArrowDownRight, 'emerald', false, true)}
+                    {renderTable('تحويلات عملاء ومطابقات داخلة أخرى', 'customerTransfers', UserCheck, 'teal', false, true)}
+                  </div>
+                )}
+
+                {/* Pending Funds Tab */}
+                {activeTab === 'pending' && (
+                  <div className="space-y-6 mb-8 print:block">
+                    <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl shadow-xs print:hidden">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="text-amber-500 w-5 h-5 animate-pulse" />
+                        <div>
+                          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">إدارة الأموال المعلقة</h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">تابع المبالغ المستحقة لنا والالتزامات المعلقة للغير بدقة</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={handlePrintPending}
+                        className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 px-4 py-2 text-xs font-bold rounded-lg shadow-xs transition-all active:scale-95 cursor-pointer"
+                      >
+                        <Printer size={14} />
+                        <span>طباعة كشف الأموال المعلقة</span>
+                      </button>
+                    </div>
+                    {renderTable('أموال معلقة لنا (عهدة / فروع / مبيعات متأخرة)', 'pendingFundsOwedToUs', AlertCircle, 'amber', true, true)}
+                    {renderTable('أموال معلقة علينا للغير', 'pendingFundsOwedByUs', AlertCircle, 'rose', true, true)}
+                  </div>
+                )}
+
+                {/* Aggregated Cash Tab (جرد النقدية المجمعة) */}
+                {activeTab === 'aggregated_cash' && (
+                  <div className="space-y-6 mb-8 print:block">
+                    <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl shadow-xs print:hidden">
+                      <div className="flex items-center gap-2">
+                        <Wallet className="text-indigo-600 dark:text-indigo-400 w-5 h-5 animate-pulse" />
+                        <div>
+                          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">جرد النقدية (مبالغ نقدية مجمعة)</h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">سجل وراقب رزم الأموال، العُهَد النقدية، والمبالغ المجمعة في الصناديق مباشرة</p>
+                        </div>
+                      </div>
+                      <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 p-2 px-4 rounded-lg font-mono font-black text-xs text-indigo-700 dark:text-indigo-400">
+                        إجمالي المبالغ المجمعة: {formatNum(state.customCashAmounts ? state.customCashAmounts.reduce((acc, t) => acc + Number(t.amount || 0), 0) : 0)} ر.س
+                      </div>
+                    </div>
+                    {renderTable('مبالغ نقدية مجمعة (رزم / عُهَد معدودة مسبقاً)', 'customCashAmounts', Layers, 'indigo', false, true)}
+                  </div>
+                )}
+
+                {/* Goods Receipts Tab */}
+                {activeTab === 'goods_receipts_tab' && (
+                  <div className="space-y-6 mb-8 print:block">
+                    <GoodsReceiptManager
+                      goodsReceipts={state.goodsReceipts || []}
+                      onSaveReceipts={(updatedReceipts) => {
+                        setState(prev => ({ ...prev, goodsReceipts: updatedReceipts }));
+                      }}
+                      formatNum={formatNum}
+                      currentBranchName={currentBranchId ? (branches.find(b => b.id === currentBranchId)?.name || "الفرع الرئيسي") : "الفرع الرئيسي"}
+                      userName={user?.email || "أمين المستودع"}
+                      companyName={companyName}
+                    />
+                  </div>
+                )}
+
+                {/* Cash Tab (Cash Manager) */}
+                { (activeTab === 'cash' || (isExporting && exportMode === 'detailed')) && (
+                  <CashManager
+                    state={state}
+                    setState={setState}
+                    currentSummary={currentSummary}
+                    shiftInfo={shiftInfo}
+                    setShiftInfo={setShiftInfo}
+                    cashSubTab={cashSubTab}
+                    setCashSubTab={setCashSubTab}
+                    formatNum={formatNum}
+                    renderTable={renderTable}
+                    defaultDenominations={defaultDenominations}
+                    showToast={showToast}
+                    handlePrintCashAudit={handlePrintCashAudit}
+                  />
+                )}
 
               {/* History Tab */}
               { (activeTab === 'history' && !isExporting) && (<div className="print:hidden">
@@ -7682,6 +7718,8 @@ const handleCopyDailyReport = () => {
                   />
                 </div>
               )}
+
+
               
               {/* Analytics Tab */}
               { (activeTab === 'analytics' && !isExporting) && (<div className="print:hidden">
@@ -7874,6 +7912,10 @@ const handleCopyDailyReport = () => {
         setPwaLogoUrl={setPwaLogoUrl}
         printLogoUrl={printLogoUrl}
         setPrintLogoUrl={setPrintLogoUrl}
+        showAppLogo={showAppLogo}
+        setShowAppLogo={setShowAppLogo}
+        showPrintLogo={showPrintLogo}
+        setShowPrintLogo={setShowPrintLogo}
         theme={theme}
         setTheme={setTheme}
         uiScale={uiScale}
@@ -8131,20 +8173,20 @@ const handleCopyDailyReport = () => {
       
       </div>
 
-      {printView === 'comprehensive_a4' && <ComprehensivePrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} />}
-      {printView === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} />}
-      {printView === 'daily_thermal' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} />}
-      {printView === 'history' && printSnapshot && <DailyPrintView companyName={companyName} state={printSnapshot.state} summary={printSnapshot.summary} formatNum={formatNum} />}
-      {printView === 'history_thermal' && printSnapshot && <DailyPrintView companyName={companyName} state={printSnapshot.state} summary={printSnapshot.summary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} />}
-      {printView === 'pending' && <PendingPrintView companyName={companyName} pendingOwedToUs={state.pendingFundsOwedToUs} pendingOwedByUs={state.pendingFundsOwedByUs} formatNum={formatNum} />}
+      {printView === 'comprehensive_a4' && <ComprehensivePrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'daily_thermal' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'history' && printSnapshot && <DailyPrintView companyName={companyName} state={printSnapshot.state} summary={printSnapshot.summary} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'history_thermal' && printSnapshot && <DailyPrintView companyName={companyName} state={printSnapshot.state} summary={printSnapshot.summary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'pending' && <PendingPrintView companyName={companyName} pendingOwedToUs={state.pendingFundsOwedToUs} pendingOwedByUs={state.pendingFundsOwedByUs} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
       {printView === 'pos' && activePrintPosId && state.posData.find(p => p.id === activePrintPosId) && (
-        <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === activePrintPosId)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="a4" />
+        <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === activePrintPosId)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="a4" printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />
       )}
       {printView === 'pos_thermal' && activePrintPosId && state.posData.find(p => p.id === activePrintPosId) && (
-        <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === activePrintPosId)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} />
+        <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === activePrintPosId)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />
       )}
-      {printView === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="a4" />}
-      {printView === 'cash_audit_thermal' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} />}
+      {printView === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="a4" printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+      {printView === 'cash_audit_thermal' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
       
       {showShiftModal && (
         <ShiftManagementModal
@@ -8185,9 +8227,9 @@ const handleCopyDailyReport = () => {
             fontFamily: 'Cairo, sans-serif'
           }}
         >
-          {pdfCaptureView === 'comprehensive_a4' && <ComprehensivePrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} />}
-          {pdfCaptureView === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} />}
-          {pdfCaptureView === 'pending' && <PendingPrintView companyName={companyName} pendingOwedToUs={state.pendingFundsOwedToUs} pendingOwedByUs={state.pendingFundsOwedByUs} formatNum={formatNum} />}
+          {pdfCaptureView === 'comprehensive_a4' && <ComprehensivePrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+          {pdfCaptureView === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+          {pdfCaptureView === 'pending' && <PendingPrintView companyName={companyName} pendingOwedToUs={state.pendingFundsOwedToUs} pendingOwedByUs={state.pendingFundsOwedByUs} formatNum={formatNum} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
         </div>
       )}
       
@@ -8236,10 +8278,10 @@ const handleCopyDailyReport = () => {
             <div className="flex-1 overflow-y-auto p-6 flex justify-center bg-slate-200 dark:bg-slate-700 shadow-inner">
               <div className="relative mx-auto shrink-0 bg-white dark:bg-slate-900 print:bg-white shadow border border-slate-300 dark:border-slate-600" style={{ width: '80mm', minHeight: '100mm' }}>
                 <div id="thermal-receipt-preview-export">
-                  {thermalPreviewData.type === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
-                  {thermalPreviewData.type === 'history' && <DailyPrintView companyName={companyName} state={thermalPreviewData.snap.state} summary={thermalPreviewData.snap.summary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
-                  {thermalPreviewData.type === 'pos' && <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === thermalPreviewData.id)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
-                  {thermalPreviewData.type === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} />}
+                  {thermalPreviewData.type === 'daily' && <DailyPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+                  {thermalPreviewData.type === 'history' && <DailyPrintView companyName={companyName} state={thermalPreviewData.snap.state} summary={thermalPreviewData.snap.summary} formatNum={formatNum} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+                  {thermalPreviewData.type === 'pos' && <PosPrintView companyName={companyName} pos={state.posData.find(p => p.id === thermalPreviewData.id)} summary={currentSummary} formatNum={formatNum} date={state.date} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
+                  {thermalPreviewData.type === 'cash_audit' && <CashAuditPrintView companyName={companyName} state={state} summary={currentSummary} formatNum={formatNum} shiftInfo={shiftInfo} printFormat="thermal" thermalMargins={thermalMargins} isPreviewMode={true} printLogoUrl={printLogoUrl} appLogoUrl={appLogoUrl} showPrintLogo={showPrintLogo} />}
                 </div>
                 {/* Margin overlays */}
                 <div className="absolute inset-y-0 right-0 border-l-2 border-dashed border-slate-300 dark:border-slate-600/60 bg-slate-100 dark:bg-slate-800/50 pointer-events-none flex items-center justify-center transition-all" style={{ width: thermalMargins.right }}><span className="-rotate-90 text-[10px] text-slate-900 dark:text-white font-bold mix-blend-multiply opacity-50 whitespace-nowrap">{thermalMargins.right}px</span></div>

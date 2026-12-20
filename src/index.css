@@ -1,44 +1,55 @@
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&family=Cairo:wght@300;400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Poppins", "Cairo", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: "72-Mono", Consolas, "Courier New", monospace;
+  --font-sans: "IBM Plex Sans Arabic", "IBM Plex Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
   
-  --color-brand-50: #f0f6ff;
-  --color-brand-100: #e0ebff;
-  --color-brand-200: #bad3ff;
-  --color-brand-300: #8bb4ff;
-  --color-brand-400: #548eff;
-  --color-brand-500: #2563eb;
-  --color-brand-600: #1d4ed8;
-  --color-brand-700: #1e40af;
-  --color-brand-800: #1e3a8a;
-  --color-brand-900: #0f172a;
+  --color-brand-50: #edf5ff;
+  --color-brand-100: #d0e1fd;
+  --color-brand-200: #a6c8ff;
+  --color-brand-300: #78a9ff;
+  --color-brand-400: #4589ff;
+  --color-brand-500: #0f62fe; /* IBM Carbon Interactive Blue 60 */
+  --color-brand-600: #0043ce; /* IBM Carbon Blue 70 */
+  --color-brand-700: #002d9c;
+  --color-brand-800: #001c6c;
+  --color-brand-900: #000a3c;
 
-  --color-sap-header: #0d182a;
-  --color-sap-bg: #f8fafc;
+  --color-carbon-gray-10: #f4f4f4;
+  --color-carbon-gray-20: #e0e0e0;
+  --color-carbon-gray-30: #cccccc;
+  --color-carbon-gray-40: #b5b5b5;
+  --color-carbon-gray-50: #8d8d8d;
+  --color-carbon-gray-60: #6f6f6f;
+  --color-carbon-gray-70: #525252;
+  --color-carbon-gray-80: #393939;
+  --color-carbon-gray-90: #262626;
+  --color-carbon-gray-100: #161616;
+
+  --color-sap-header: #161616;
+  --color-sap-bg: #f4f4f4;
 }
 
 @layer base {
   body {
-    @apply font-sans antialiased bg-slate-50 text-slate-800;
+    @apply font-sans antialiased bg-slate-100 text-slate-900;
   }
   
   :is(.dark body) {
-    @apply bg-slate-900 text-slate-100;
+    @apply bg-slate-950 text-slate-100;
   }
 
   input[type="text"], input[type="password"], input[type="number"], input[type="email"], input[type="date"], select, textarea {
-    @apply border border-slate-300 rounded-[3px] bg-white text-[14px] px-3 py-1.5 focus:outline-none focus:ring-[1px] focus:ring-brand-500 focus:border-brand-500 transition-none;
+    @apply border border-slate-300 rounded-none bg-white text-[14px] px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-none;
   }
   
   :is(.dark input[type="text"], .dark input[type="password"], .dark input[type="number"], .dark input[type="email"], .dark input[type="date"], .dark select, .dark textarea) {
-    @apply border-slate-700 bg-slate-800 text-slate-100 focus:ring-brand-500 focus:border-brand-500;
+    @apply border-slate-700 bg-slate-900 text-slate-100 focus:ring-brand-500 focus:border-brand-500;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    @apply font-normal text-slate-800;
+    @apply font-medium text-slate-900 tracking-tight;
   }
   
   :is(.dark h1, .dark h2, .dark h3, .dark h4, .dark h5, .dark h6) {
@@ -55,14 +66,17 @@
   }
 
   ::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
+    width: 8px;
+    height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: transparent; 
+    background: #f4f4f4; 
+  }
+  :is(.dark ::-webkit-scrollbar-track) {
+    background: #161616;
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-slate-400 border-[3px] border-solid border-transparent bg-clip-padding rounded-full;
+    @apply bg-slate-400 border-none rounded-none;
   }
   ::-webkit-scrollbar-thumb:hover {
     @apply bg-slate-500;
@@ -78,25 +92,25 @@
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center gap-1 justify-center bg-brand-500 hover:bg-brand-600 text-white rounded-[3px] px-4 py-1.5 text-[14px] font-normal transition-colors border border-transparent shadow-[0_1px_2px_rgba(0,0,0,0.1)];
+    @apply inline-flex items-center gap-1 justify-center bg-brand-500 hover:bg-brand-600 active:bg-brand-700 text-white rounded-none px-4 py-2 text-[14px] font-normal transition-colors border-none;
   }
   
   .btn-success {
-    @apply inline-flex items-center gap-1 justify-center bg-[#2b7d2b] hover:bg-[#349834] text-white rounded-[3px] px-4 py-1.5 text-[14px] font-normal transition-colors border border-transparent shadow-[0_1px_2px_rgba(0,0,0,0.1)];
+    @apply inline-flex items-center gap-1 justify-center bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-none px-4 py-2 text-[14px] font-normal transition-colors border-none;
   }
 
   .pro-card {
-    @apply bg-white rounded-[4px] shadow-[0_0_0_1px_rgba(0,0,0,0.05),0_2px_4px_-1px_rgba(0,0,0,0.1)] overflow-hidden;
+    @apply bg-white rounded-none border border-slate-200 shadow-none overflow-hidden;
   }
   :is(.dark .pro-card) {
-    @apply bg-slate-800 shadow-[0_0_0_1px_rgba(255,255,255,0.05),0_2px_4px_-1px_rgba(0,0,0,0.2)];
+    @apply bg-slate-900 border-slate-800;
   }
 
   .pro-table-container {
-    @apply bg-white rounded-[4px] border border-slate-200 overflow-hidden shadow-[0_0_0_1px_rgba(0,0,0,0.04)];
+    @apply bg-white rounded-none border border-slate-200 overflow-hidden shadow-none;
   }
   :is(.dark .pro-table-container) {
-    @apply bg-slate-800 border-slate-700 shadow-none;
+    @apply bg-slate-900 border-slate-800;
   }
 
   table {
@@ -104,17 +118,17 @@
   }
   
   thead th {
-    @apply bg-[#f2f2f2] text-slate-600 font-normal py-2 px-3 border-b border-slate-300 whitespace-nowrap;
+    @apply bg-slate-100 text-slate-700 font-medium py-2 px-3 border-b border-slate-300 whitespace-nowrap;
   }
   :is(.dark thead th) {
-    @apply bg-slate-900 text-slate-300 border-slate-700;
+    @apply bg-slate-800 text-slate-300 border-slate-700;
   }
   
   tbody td {
     @apply py-2 px-3 border-b border-slate-200 text-slate-800 align-middle;
   }
   :is(.dark tbody td) {
-    @apply border-slate-700 text-slate-200;
+    @apply border-slate-800 text-slate-200;
   }
 
   tbody tr:last-child td {
@@ -122,11 +136,52 @@
   }
 
   tbody tr:hover td {
-    @apply bg-brand-50;
+    @apply bg-slate-50;
   }
   :is(.dark tbody tr:hover td) {
-    @apply bg-slate-700;
+    @apply bg-slate-800/50;
   }
+}
+
+/* IBM Carbon Design System Global Structural Overrides */
+div, section, article, aside, header, footer, nav, button, input, select, textarea, span, p, a, table, tr, th, td, canvas {
+  border-radius: 0px !important;
+  box-shadow: none !important;
+}
+
+/* Neutralize gradient classes by forcing them to solid flat colors in Carbon style */
+[class*="bg-gradient-to-"] {
+  background-image: none !important;
+  background-color: #f4f4f4 !important; /* Carbon Gray 10 */
+}
+
+:is(.dark [class*="bg-gradient-to-"]) {
+  background-color: #161616 !important; /* Carbon Gray 100 */
+}
+
+/* Maintain flat interactive buttons with active Carbon interactive color */
+[class*="from-brand-"], [class*="to-brand-"],
+[class*="from-emerald-"], [class*="to-emerald-"],
+[class*="from-indigo-"] {
+  background-image: none !important;
+  background-color: #0f62fe !important; /* Carbon Interactive Blue 60 */
+  color: #ffffff !important;
+}
+
+[class*="from-brand-"]:hover, [class*="to-brand-"]:hover,
+[class*="from-emerald-"]:hover, [class*="to-emerald-"]:hover,
+[class*="from-indigo-"]:hover {
+  background-color: #0043ce !important; /* Carbon Blue 70 */
+}
+
+/* Override inline or class fontFamily definitions to use IBM Plex Sans Arabic globally */
+*, *::before, *::after {
+  font-family: "IBM Plex Sans Arabic", "IBM Plex Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+}
+
+/* Carefully preserve monospace font family for code, terminal, numbers, and receipt text */
+.font-mono, [class*="font-mono"], pre, code, .font-numbers, [dir="ltr"], [dir="ltr"] * {
+  font-family: "IBM Plex Mono", Consolas, "Courier New", monospace !important;
 }
 
 @media print {

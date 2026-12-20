@@ -100,6 +100,8 @@ export const SettingsModalComponent = ({
   logoSize, setLogoSize,
   logoPosition, setLogoPosition,
   logoBg, setLogoBg,
+  showAppLogo, setShowAppLogo,
+  showPrintLogo, setShowPrintLogo,
   handleSaveCompanySettings, isSavingSettings
 }: any) => {
 
@@ -389,6 +391,43 @@ export const SettingsModalComponent = ({
                             </div>
                          </div>
                       </div>
+
+                       {/* أدوات التحكم بإظهار وإخفاء الشعارات (Visibility Controls) */}
+                       <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-800 mb-6 text-right" dir="rtl">
+                          <h5 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3 flex items-center gap-2">
+                             <Settings size={16} className="text-indigo-500" />
+                             إظهار وإخفاء الشعارات من أي مكان بالنظام بالكامل
+                          </h5>
+                          <div className="flex flex-col gap-3">
+                             {/* 1. إظهار/إخفاء شعار التطبيق */}
+                             <label className="flex items-start gap-3 cursor-pointer p-2 rounded-xl hover:bg-white dark:hover:bg-slate-900 transition-colors">
+                                <input 
+                                   type="checkbox" 
+                                   checked={showAppLogo !== false} 
+                                   onChange={(e) => setShowAppLogo?.(e.target.checked)} 
+                                   className="w-5 h-5 rounded-[4px] border-slate-300 dark:border-slate-600 accent-indigo-600 cursor-pointer mt-0.5"
+                                />
+                                <div className="flex-1">
+                                   <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">إظهار شعار المؤسسة في واجهات التطبيق</span>
+                                   <span className="block text-xs text-slate-500 dark:text-slate-400">عند إلغائه يتم إخفاء اللوجو من الهيدر العلوي وشاشات النظام لتوفير مساحة واجهة نظيفة ومخصصة بالكامل.</span>
+                                </div>
+                             </label>
+
+                             {/* 2. إظهار/إخفاء شعار الإيصال */}
+                             <label className="flex items-start gap-3 cursor-pointer p-2 rounded-xl hover:bg-white dark:hover:bg-slate-900 transition-colors">
+                                <input 
+                                   type="checkbox" 
+                                   checked={showPrintLogo !== false} 
+                                   onChange={(e) => setShowPrintLogo?.(e.target.checked)} 
+                                   className="w-5 h-5 rounded-[4px] border-slate-300 dark:border-slate-600 accent-indigo-600 cursor-pointer mt-0.5"
+                                />
+                                <div className="flex-1">
+                                   <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">إظهار شعار المؤسسة في إيصالات الكاشير والتقارير المطبوعة</span>
+                                   <span className="block text-xs text-slate-500 dark:text-slate-400">عند إلغائه يتم إخفاء اللوجو تماماً من الإيصال الحراري وتقارير الـ A4 لتقديم مظهر مخصص وبسيط.</span>
+                                </div>
+                             </label>
+                          </div>
+                       </div>
 
                       <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
                      <div>

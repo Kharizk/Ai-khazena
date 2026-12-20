@@ -18,6 +18,7 @@ export default defineConfig(({mode}) => {
       }), 
       tailwindcss(),
       VitePWA({
+        disable: true,
         registerType: 'autoUpdate',
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

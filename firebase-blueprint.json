@@ -75,6 +75,38 @@
         "summary": { "type": "object" }
       },
       "required": ["timestamp", "state", "summary"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "An employee of the branch",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "baseSalary": { "type": "number" },
+        "phone": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name", "baseSalary", "createdAt"]
+    },
+    "SalaryVoucher": {
+      "title": "SalaryVoucher",
+      "description": "A salary receipt voucher signed by an employee",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "month": { "type": "string" },
+        "amount": { "type": "number" },
+        "notes": { "type": "string" },
+        "signature": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "branchId": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "employeeName", "month", "amount", "signature", "createdAt", "createdBy", "branchId"]
     }
   },
   "firestore": {
@@ -85,6 +117,14 @@
     "/users/{userId}/treasury_history/{snapshotId}": {
       "schema": { "$ref": "#/entities/DailySnapshot" },
       "description": "Historical snapshots of daily treasury states"
+    },
+    "/branches/{branchId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employees of a branch"
+    },
+    "/branches/{branchId}/salary_vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/SalaryVoucher" },
+      "description": "Salary receipt vouchers of a branch"
     }
   }
 }

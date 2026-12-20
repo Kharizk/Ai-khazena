@@ -30,8 +30,8 @@ service cloud.firestore {
     
     // Branches collection
     match /branches/{branchId} {
-      // Allow read if user is active
-      allow read: if isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserProfile().status == 'active';
+      // Allow read for anyone so guest/anonymous/non-logged-in users can load branding and branch metadata
+      allow read: if true;
       allow write: if isAdmin();
       
       // Branch data
@@ -40,6 +40,14 @@ service cloud.firestore {
       }
       
       match /treasury_history/{docId} {
+        allow read, write: if isAdmin() || isBranchUser(branchId);
+      }
+
+      match /employees/{docId} {
+        allow read, write: if isAdmin() || isBranchUser(branchId);
+      }
+
+      match /salary_vouchers/{docId} {
         allow read, write: if isAdmin() || isBranchUser(branchId);
       }
     }
